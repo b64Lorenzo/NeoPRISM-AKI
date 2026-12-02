@@ -4,7 +4,14 @@ from src.preprocessing.inputsModel.builder import build
 
 def run(args):
     result=build(load_config(args.config),require_labels=not args.unlabeled)
-    print(f"Wrote {result['patients']} patient rows to {result['input_file']}")
+    if result.get('input_files'):
+        print(f"Wrote {result['patients']} patient-operation rows across {len(result['input_files'])} tables")
+        for path in result['input_files']:
+            print(path)
+    else:
+        print(f"Wrote {result['patients']} patient rows to {result['input_file']}")
+    if result.get('operation_labels_file'):
+        print(result['operation_labels_file'])
     return 0
 
 def register_parser(subparsers):

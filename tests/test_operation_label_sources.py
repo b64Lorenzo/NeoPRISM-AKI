@@ -1,0 +1,229 @@
+import csv
+
+import pytest
+
+from src.preprocessing.inputsModel.clinical_labels import ClinicalLabelConfig
+from src.preprocessing.inputsModel.label_strategy import LabelSettings, resolve_labels
+
+
+def test_external_operation_key_is_not_discarded_without_episode_metadata(tmp_path):
+    external = tmp_path / 'adjudications.csv'
+    external.write_text('patient_id,operation_id,aki_label\nsynthetic,2,1\n', encoding='utf8')
+    with pytest.raises(ValueError, match='operation|episode'):
+        resolve_labels(tmp_path, ['synthetic'], LabelSettings(source='external', csv_path=external))
+
+
+def test_patient_level_binary_external_label_does_not_invent_an_ordinal_stage(tmp_path):
+    external = tmp_path / 'adjudications.csv'
+    external.write_text('patient_id,aki_label\np1,+1\n', encoding='utf8')
+
+    result = resolve_labels(
+        tmp_path, ['p1'], LabelSettings(source='external', csv_path=external)
+    )['p1']
+
+    assert result['binary_label'] == 1
+    assert result['stage'] is None
+
+
+def write_operations(root):
+    with (root / 'operations.csv').open('w', newline='', encoding='utf8') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['patient_id', 'operation_id', 'operation_start_minutes', 'operation_end_minutes', 'postoperative_end_minutes'])
+        writer.writerows([
+            ['p1', 1, 0, 60, 300],
+            ['p1', 2, 300, 360, 500],
+        ])
+    (root / 'summary.csv').write_text(
+        'patient_id,operation_count\np1,2\n', encoding='utf8'
+    )
+
+
+def write_external(path, rows, header='patient_id,operation_id,aki_label'):
+    path.write_text(header + '\n' + '\n'.join(rows) + '\n', encoding='utf8')
+
+
+def test_operation_keyed_stages_are_selected_after_independent_adjudication(tmp_path):
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1,2', 'p1,2,0'])
+
+    result = resolve_labels(
+        tmp_path,
+        ['p1'],
+        LabelSettings(
+            source='external',
+            csv_path=external,
+            kind='kdigo_stage',
+            clinical=ClinicalLabelConfig(postoperative_mode='combined'),
+        ),
+    )['p1']
+
+    assert result['stage'] == 2
+    assert result['binary_label'] == 1
+    assert result['operations'][1]['stage'] == 2
+    assert result['operations'][2]['stage'] == 0
+
+
+def test_operation_keyed_binary_labels_are_not_converted_to_ordinal_stages(tmp_path):
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1,+1', 'p1,2,-1'])
+
+    result = resolve_labels(
+        tmp_path,
+        ['p1'],
+        LabelSettings(
+            source='external',
+            csv_path=external,
+            kind='binary',
+            clinical=ClinicalLabelConfig(postoperative_mode='each'),
+        ),
+    )['p1']
+
+    assert result['stage'] is None
+    assert result['binary_label'] is None
+    assert result['operations'][1]['stage'] is None
+    assert result['operations'][1]['binary_label'] == 1
+    assert result['operations'][2]['binary_label'] == -1
+
+
+@pytest.mark.parametrize('source', ['external', 'external_override', 'consensus'])
+def test_patient_only_external_label_is_not_broadcast_to_operation_rows(tmp_path, source):
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1'], header='patient_id,aki_label')
+
+    with pytest.raises(ValueError, match='operation_id'):
+        resolve_labels(
+            tmp_path,
+            ['p1'],
+            LabelSettings(
+                source=source,
+                csv_path=external,
+                clinical=ClinicalLabelConfig(postoperative_mode='each'),
+            ),
+        )
+
+
+def test_external_operation_id_must_exist_in_authoritative_index(tmp_path):
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,3,2'])
+
+    with pytest.raises(ValueError, match='operation_id'):
+        resolve_labels(tmp_path, ['p1'], LabelSettings(
+            source='external', csv_path=external, kind='kdigo_stage'
+        ))
+
+
+def test_combined_binary_external_labels_remain_unknown_when_any_operation_is_missing(tmp_path):
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1,+1'])
+
+    result = resolve_labels(
+        tmp_path,
+        ['p1'],
+        LabelSettings(
+            source='external',
+            csv_path=external,
+            kind='binary',
+            clinical=ClinicalLabelConfig(postoperative_mode='combined'),
+        ),
+    )['p1']
+
+    assert result['status'] == 'unknown'
+    assert result['binary_label'] is None
+    assert result['operations'][1]['binary_label'] == 1
+    assert result['operations'][2]['binary_label'] is None
+
+
+def test_combined_stage_three_establishes_ceiling_despite_missing_operation(tmp_path):
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1,3'])
+
+    result = resolve_labels(
+        tmp_path,
+        ['p1'],
+        LabelSettings(
+            source='external',
+            csv_path=external,
+            kind='kdigo_stage',
+            clinical=ClinicalLabelConfig(postoperative_mode='combined'),
+        ),
+    )['p1']
+
+    assert result['stage'] == 3
+    assert result['binary_label'] == 1
+    assert result['status'] == 'determined'
+    assert result['operations'][2]['stage'] is None
+
+
+@pytest.mark.parametrize('source', ['external_override', 'consensus'])
+def test_operation_keyed_binary_source_modes_keep_binary_and_stage_distinct(tmp_path, monkeypatch, source):
+    from src.preprocessing.inputsModel import label_strategy
+
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1,-1', 'p1,2,+1'])
+    monkeypatch.setattr(label_strategy, 'derive_labels', lambda *_: {
+        'p1': {
+            'operations': {
+                1: {'operation_id': 1, 'stage': 0, 'status': 'determined', 'binary_label': -1},
+                2: {'operation_id': 2, 'stage': 2, 'status': 'determined', 'binary_label': 1},
+            },
+        },
+    })
+
+    result = resolve_labels(
+        tmp_path,
+        ['p1'],
+        LabelSettings(
+            source=source,
+            csv_path=external,
+            kind='binary',
+            clinical=ClinicalLabelConfig(postoperative_mode='each'),
+        ),
+    )['p1']
+
+    expected_stages = [None, None] if source == 'external_override' else [0, 2]
+    assert [result['operations'][operation_id]['stage'] for operation_id in (1, 2)] == expected_stages
+    assert [result['operations'][operation_id]['binary_label'] for operation_id in (1, 2)] == [-1, 1]
+
+
+def test_combined_override_aggregates_binary_coverage_separately_from_stage(
+    tmp_path, monkeypatch
+):
+    from src.preprocessing.inputsModel import label_strategy
+
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1,+1'])
+    monkeypatch.setattr(label_strategy, 'derive_labels', lambda *_: {
+        'p1': {
+            'operations': {
+                1: {'operation_id': 1, 'stage': None, 'binary_label': None,
+                    'status': 'unknown', 'reason': 'no_clinical_label'},
+                2: {'operation_id': 2, 'stage': 0, 'binary_label': -1,
+                    'status': 'determined', 'reason': 'creatinine_only'},
+            },
+        },
+    })
+
+    result = resolve_labels(
+        tmp_path,
+        ['p1'],
+        LabelSettings(
+            source='external_override',
+            csv_path=external,
+            kind='binary',
+            clinical=ClinicalLabelConfig(postoperative_mode='combined'),
+        ),
+    )['p1']
+
+    assert result['binary_label'] == 1
+    assert result['stage'] is None
+    assert result['status'] == 'determined'
+    assert result['highest_observed_stage'] == 0
+    assert [result['operations'][op]['binary_label'] for op in (1, 2)] == [1, -1]

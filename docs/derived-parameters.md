@@ -28,7 +28,7 @@ The `weight` and `height` dependencies must also be defined as preoperative nume
 
 ## Operation duration
 
-The formula is `(operation_end - operation_start) / 60` minutes, using the **configured boundary events** rather than the first and last observations. If either boundary is unavailable, or the end does not follow the start, the parameter remains missing. Supported output units are `minutes`, `min`, `hours`, `h`, `days`, `d`. The resulting value is an untimed *intraoperative* summary and must not be used as a preoperative predictor.
+The formula for one operation is `(operation_end - operation_start) / 60` minutes, using the **configured boundary events** rather than the first and last observations. If either boundary is unavailable, or the end does not follow the start, that operation's duration remains missing. In canonical multi-operation extraction, the summary duration is the sum of operation durations only when every operation has a valid end; postoperative gaps are not included. Independent views carry the selected operation's own duration with its `operation_id`, while a combined view retains the summed duration. Supported output units are `minutes`, `min`, `hours`, `h`, `days`, `d`. The result is an untimed *intraoperative* summary and must not be used as a preoperative predictor.
 
 ```ini
 [parameter.operation_duration]

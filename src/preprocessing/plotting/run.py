@@ -14,6 +14,7 @@ from src.preprocessing.plotting.config import (
 )
 from src.preprocessing.plotting.data import (
     load_observations, load_patient_boundaries, load_patient_events,
+    load_patient_operation_boundaries,
 )
 from src.preprocessing.plotting.patient_dashboard import generate_patient_dashboards
 from src.preprocessing.plotting.plots import (
@@ -107,6 +108,7 @@ def run(args: argparse.Namespace) -> int:
             theme=config.theme, include_plotlyjs=config.patient_dashboards_embed_js,
             boundaries=load_patient_boundaries(config.input_dir, patients),
             events=load_patient_events(config.input_dir, patients),
+            operation_windows=load_patient_operation_boundaries(config.input_dir, patients),
         )
         log("INFO", "plotting", f"patient_dashboards: {count} HTML files generated")
 

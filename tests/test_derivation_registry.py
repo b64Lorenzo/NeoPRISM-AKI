@@ -36,6 +36,19 @@ def test_operation_duration_and_missing_boundaries():
     assert empty["intraoperative"] == []
 
 
+def test_operation_duration_accepts_sum_of_disjoint_operation_windows():
+    duration = param("operation_duration", "intraoperative", "operation_duration", unit="minutes")
+    rows = {"preoperative": [], "intraoperative": [], "postoperative": []}
+
+    derive_patient_parameters(
+        rows,
+        config(duration),
+        {"operation_duration_minutes": 3.0},
+    )
+
+    assert float(rows["intraoperative"][0]["value"]) == 3.0
+
+
 def test_unknown_derivation():
     import pytest
     with pytest.raises(ValueError, match="Unknown derivation"):

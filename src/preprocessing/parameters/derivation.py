@@ -89,16 +89,22 @@ def bmi(context: DerivationContext, parameter: "Parameter") -> DerivedValue | No
 
 @register("operation_duration")
 def operation_duration(context: DerivationContext, parameter: "Parameter") -> DerivedValue | None:
-    start = context.boundaries.get("operation_start")
-    end = context.boundaries.get("operation_end")
-    if start is None or end is None or not math.isfinite(start) or not math.isfinite(end) or end <= start:
-        return None
-    minutes = (end - start) / 60.0
+    if "operation_duration_minutes" in context.boundaries:
+        total_minutes = context.boundaries["operation_duration_minutes"]
+        if total_minutes is None or not math.isfinite(total_minutes) or total_minutes <= 0:
+            return None
+    else:
+        start = context.boundaries.get("operation_start")
+        end = context.boundaries.get("operation_end")
+        if start is None or end is None or not math.isfinite(start) or not math.isfinite(end) or end <= start:
+            return None
+        total_minutes = (end - start) / 60.0
+
     unit = parameter.unit.strip().casefold()
     factors = {"minutes": 1, "min": 1, "hours": 60, "h": 60, "days": 1440, "d": 1440}
     if unit not in factors:
         raise ValueError(f"{parameter.id}: unsupported duration unit {unit!r}")
-    return DerivedValue(minutes / factors[unit], "derived:operation_start+operation_end",
+    return DerivedValue(total_minutes / factors[unit], "derived:operation_start+operation_end",
                         "derived_operation_duration")
 
 def derive_patient_parameters(extracted: dict[str, list[dict[str, str]]],
@@ -132,6 +138,7 @@ def derive_patient_parameters(extracted: dict[str, list[dict[str, str]]],
                 "type": parameter.type,
                 "source_field": result.source_field,
                 "value_origin": result.origin,
+                "operation_id": "",
             })
             progressed = True
         pending = remaining

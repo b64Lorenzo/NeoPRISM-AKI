@@ -1,7 +1,13 @@
 """Configuration for patient-level modelling inputs."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 import configparser
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.preprocessing.inputsModel.label_strategy import LabelSettings
 
 PHASES = ('preoperative','intraoperative','postoperative')
 AGGREGATIONS = ('patient_mean','patient_median','patient_min','patient_max','patient_first','patient_last')
@@ -17,7 +23,7 @@ class InputConfig:
     label_column: str
     label_kind: str
     cutoff_minutes: float | None
-    label_settings: object = None
+    label_settings: LabelSettings | None = None
 
 
 def load_config(path: str | Path) -> InputConfig:
@@ -43,10 +49,21 @@ def load_config(path: str | Path) -> InputConfig:
     kind=c.get('labels','kind',fallback='binary').lower()
     if kind not in ('binary','kdigo_stage'):
         raise ValueError('labels.kind must be binary or kdigo_stage')
+    postoperative_mode=c.get(
+        'labels', 'postoperative_mode',
+        fallback=c.get('clinical_aki', 'postoperative_mode', fallback='last'),
+    ).strip().lower()
+    if postoperative_mode not in ('last', 'each', 'combined'):
+        raise ValueError('labels.postoperative_mode must be last, each, or combined')
     raw_cutoff=c.get('features','cutoff_minutes',fallback='').strip()
     cutoff=float(raw_cutoff) if raw_cutoff else None
     if cutoff is not None and (cutoff < 0 or not __import__('math').isfinite(cutoff)):
         raise ValueError('cutoff_minutes must be finite and nonnegative')
+    aki_creatinine = c.get('clinical_aki','creatinine_parameter_id',fallback='kreatinine').strip()
+    if f'postoperative/{aki_creatinine}' in features:
+        raise ValueError(
+            'postoperative AKI creatinine cannot be a predictor because it defines the outcome'
+        )
     if cutoff is not None and any(f.startswith('postoperative/') for f in features):
         raise ValueError('Postoperative features cannot be used for intraoperative cutoff prediction')
     from src.preprocessing.inputsModel.clinical_labels import ClinicalLabelConfig
@@ -63,6 +80,7 @@ def load_config(path: str | Path) -> InputConfig:
             window_hours=c.getfloat('clinical_aki','window_hours',fallback=72),
             threshold_profile=c.get('clinical_aki','threshold_profile',fallback='neonatal_2017'),
             include_intraoperative_baseline=c.getboolean('clinical_aki','include_intraoperative_baseline',fallback=False),
+            postoperative_mode=postoperative_mode,
         ),
     )
     return InputConfig(resolved('paths','input_directory','results/parameters'),

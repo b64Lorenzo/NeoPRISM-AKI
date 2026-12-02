@@ -17,7 +17,7 @@ from src.preprocessing.parameters.run import (
 from src.preprocessing.plotting.run import (
     register_parser as register_plotting,
 )
-from src.utils.logger import log
+from src.utils.logger import log, log_failure
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,6 +55,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result is None else result
 
     except (csv.Error, OSError, ValueError, RuntimeError) as error:
+        log_failure(
+            "cli",
+            "command_failed",
+            command=args.command,
+            exception_type=type(error).__name__,
+        )
         log("ERROR", "cli", f"{type(error).__name__}: {error}")
         print(f"Error: {error}", file=sys.stderr)
         return 2

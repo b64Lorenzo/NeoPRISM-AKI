@@ -2,10 +2,12 @@
 from __future__ import annotations
 import csv
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, median
+from src.preprocessing.operation_metadata import OperationWindow, load_operation_windows
 from src.preprocessing.plotting.selection import ParameterInfo
 
 REQUIRED_COLUMNS = {'time_minutes', 'parameter_id', 'value', 'unit', 'type', 'source_field'}
@@ -21,6 +23,7 @@ class Observation:
     numeric_value: float | None
     source_field: str = ""
     value_origin: str = "observed"
+    operation_id: int | None = None
 
     @property
     def key(self) -> str:
@@ -51,6 +54,7 @@ def load_observations(input_dir: Path, catalog: dict[str, ParameterInfo], select
                     parameter = catalog.get(f'{phase}/{identifier}')
                     if parameter is None:
                         continue
+                    operation_id = _operation_id(row.get("operation_id"), path)
                     raw_time = (row['time_minutes'] or '').strip()
                     try:
                         timestamp = float(raw_time) if raw_time else None
@@ -71,6 +75,7 @@ def load_observations(input_dir: Path, catalog: dict[str, ParameterInfo], select
                         patient, phase, identifier, timestamp, value, numeric,
                         (row.get("source_field") or "").strip(),
                         (row.get("value_origin") or "observed").strip(),
+                        operation_id,
                     ))
     unknown = wanted - patients
     if unknown:
@@ -129,6 +134,23 @@ def load_patient_boundaries(input_dir: Path, patients: list[str]) -> dict[str, d
     return result
 
 
+def _operation_id(raw_value: str | None, path: Path) -> int | None:
+    raw = (raw_value or "").strip()
+    if not raw:
+        return None
+    if re.fullmatch(r"[1-9][0-9]*", raw) is None:
+        raise ValueError(f"Invalid operation_id in {path}")
+    return int(raw)
+
+
+def load_patient_operation_boundaries(
+    input_dir: Path,
+    patients: list[str],
+) -> dict[str, tuple[OperationWindow, ...]]:
+    """Load authoritative operation windows, including legacy single-op summaries."""
+    return load_operation_windows(input_dir, patients)
+
+
 def load_patient_events(input_dir: Path, patients: list[str]) -> dict[str, list[Observation]]:
     """Read extracted Epic events without depending on the selected numeric catalog.
 
@@ -169,6 +191,7 @@ def load_patient_events(input_dir: Path, patients: list[str]) -> dict[str, list[
                         file.stem, phase, "epic_event", minutes, value, None,
                         (row.get("source_field") or "epic.EVENTS.EVENT").strip(),
                         (row.get("value_origin") or "observed").strip(),
+                        _operation_id(row.get("operation_id"), file),
                     ))
     for events in result.values():
         events.sort(key=lambda event: (event.timestamp, event.value))

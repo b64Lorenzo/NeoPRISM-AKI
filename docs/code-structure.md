@@ -25,7 +25,7 @@ src/
   utils/
     csv_utils.py                   # PatientCsvReader and CSV helpers
     patient_files.py               # Find and group patient CSV parts
-    logger.py                      # Console logging
+    logger.py                      # Console output and persistent failure log (`logs/pipeline.log`)
 ```
 
 ## Data flow
@@ -44,6 +44,10 @@ flowchart TD
   G --> H[One HTML dashboard per patient]
   G --> I[Optional study plots]
 ```
+
+### Failure logs
+
+CLI records continue to print to the terminal. Caught failures are also appended as JSON Lines to `<repository-root>/logs/pipeline.log`, which is ignored by Git and created on the first failure. Records are validated against event-specific field and value allowlists (for example, CLI command/error category, marker role, conflict scope, source-document index, and counts); they do not include patient identifiers or raw clinical timestamps. If the file cannot be written, the CLI warns on stderr without masking the original failure.
 
 ### Configuration ownership
 

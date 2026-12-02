@@ -2,6 +2,23 @@
 
 Project releases use `vX.Y.Z` tags. See [the release process](docs/release-process.md).
 
+## [0.5.0] — 2026-12-02
+
+### Added
+
+- Operation-aware multi-operation extraction with canonical operation metadata, independent/combined views, per-operation model-input tables, and operation-keyed AKI label sidecars.
+- Provider-agnostic configured source and boundary fields. Parameter headers such as `q_umcg_aki_marco.adm_deceased` are supported when explicitly mapped in the parameter INI.
+- Persistent JSONL failure records at `logs/pipeline.log`, with event-specific allowlists for CLI and admission-conflict metadata; no patient identifiers or raw clinical timestamps are recorded.
+
+### Changed
+
+- Keep binary outcomes distinct from ordinal KDIGO stages, preserve unknown operation-level assessments, and aggregate combined labels conservatively.
+- Operation duration is summed over operative intervals rather than spanning inter-operation gaps; dashboards and extraction views retain operation identity.
+
+### Safety and scope
+
+- Verification uses synthetic fixtures only. No clinical validation or decision-support claim is added.
+
 ## [0.4.0] — 2026-11-26
 
 ### Added
