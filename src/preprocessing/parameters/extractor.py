@@ -28,6 +28,7 @@ from src.preprocessing.parameters.view_ownership import (
 )
 from src.utils.csv_utils import PatientCsvReader
 from src.utils.patient_files import (
+    DEFAULT_GROUPING,
     discover_csv_files,
     group_patient_files,
     patient_family,
@@ -257,7 +258,7 @@ def _safe_patient_id(value: str) -> str:
     return value
 
 
-def _patient_id(paths: tuple[Path, ...], *, grouping: str = "conservative") -> str:
+def _patient_id(paths: tuple[Path, ...], *, grouping: str = DEFAULT_GROUPING) -> str:
     """Identify a family using the shared filename utility."""
     siblings = {path.stem for path in paths}
 

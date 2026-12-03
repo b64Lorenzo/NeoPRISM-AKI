@@ -84,6 +84,7 @@ def plot_frequencies(observations: list[Observation], catalog: dict[str, Paramet
 
 
 def plot_missingness(observations: list[Observation], catalog: dict[str, ParameterInfo], patients: list[str], config: PlotConfig, *, filename: str = "missingness.html", title: str = "Missing data by patient and phase") -> int:
+    total_identifiers = len(patients)
     patients = patients[:config.max_patients]
     if not patients or not catalog:
         return 0
@@ -93,7 +94,7 @@ def plot_missingness(observations: list[Observation], catalog: dict[str, Paramet
     fig = go.Figure(go.Heatmap(z=matrix, x=keys, y=patients, zmin=0, zmax=1,
         colorscale=[[0, '#2f855a'], [1, '#c53030']],
         colorbar=dict(title='Missing', tickvals=[0, 1], ticktext=['Present', 'Missing'])))
-    fig.update_layout(title=title, height=max(450, min(1800, 24 * len(patients) + 200)))
+    fig.update_layout(title=f"{title}<br><sup>Showing {len(patients)} of {total_identifiers} extracted identifiers in selection</sup>", height=max(450, min(1800, 24 * len(patients) + 200)))
     fig.update_xaxes(tickangle=-45)
     fig.update_yaxes(autorange='reversed')
     _save(fig, config.output_dir / 'heatmaps' / filename, config.theme)
@@ -101,6 +102,7 @@ def plot_missingness(observations: list[Observation], catalog: dict[str, Paramet
 
 
 def plot_value_heatmap(observations: list[Observation], catalog: dict[str, ParameterInfo], patients: list[str], config: PlotConfig) -> int:
+    total_identifiers = len(patients)
     patients = patients[:config.max_patients]
     keys = [key for key, p in catalog.items() if p.type in {'numeric', 'timeseries'}]
     if not patients or not keys:
@@ -121,7 +123,7 @@ def plot_value_heatmap(observations: list[Observation], catalog: dict[str, Param
     fig = go.Figure(go.Heatmap(z=matrix, x=keys, y=patients, customdata=custom, zmin=0, zmax=1,
         colorscale='Viridis', colorbar=dict(title='Min-max scaled'), hoverongaps=False,
         hovertemplate='Patient: %{y}<br>Parameter/phase: %{x}<br>Scaled: %{z:.3f}<br>Original: %{customdata[0]}<extra></extra>'))
-    fig.update_layout(title='Phase-specific patient parameter values (column-wise scaled)', height=max(450, min(1800, 24 * len(patients) + 200)))
+    fig.update_layout(title=f'Phase-specific patient parameter values (column-wise scaled)<br><sup>Showing {len(patients)} of {total_identifiers} extracted identifiers in selection</sup>', height=max(450, min(1800, 24 * len(patients) + 200)))
     fig.update_xaxes(tickangle=-45)
     fig.update_yaxes(autorange='reversed')
     _save(fig, config.output_dir / 'heatmaps' / 'values.html', config.theme)

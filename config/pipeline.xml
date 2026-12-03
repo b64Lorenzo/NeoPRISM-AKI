@@ -1,66 +1,77 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<pipelineConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                       xsi:noNamespaceSchemaLocation="pipeline.xsd">
+﻿<?xml version="1.0" encoding="utf-8"?>
+<pipelineConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="pipeline.xsd">
   <!-- Safe starter: nothing runs until its own run flag is enabled.
        XML paths are relative to this directory; INI-internal paths keep their
        existing meaning. Edit the referenced example INIs before enabling.
        Replace feature_1/feature_2 with exact headers in each model's matrix. -->
   <preprocessing>
-    <extraction run="false" config="parameters.example.ini" outputDir="../results/parameters">
-      <input>../data/example.csv</input>
+    <extraction run="true" config="parameters.ini" outputDir="../results/parameters">
+      <input>../data/patients/csv_files</input>
     </extraction>
-    <plotting run="false" config="plotting.example.ini"/>
-    <inputsModel run="false" config="inputsModel.example.ini" unlabeled="false"/>
+    <plotting run="true" config="plotting.ini"></plotting>
+    <inputsModel run="false" config="inputsModel.example.ini" unlabeled="false"></inputsModel>
   </preprocessing>
   <models>
     <model id="rosenblatt_baseline" type="rosenblatt_perceptron" run="false">
       <inputMatrix>../results/inputsModel/patients_labeled.csv</inputMatrix>
       <outputDir>../results/models/rosenblatt_baseline</outputDir>
       <targetColumn>aki_label</targetColumn>
-      <features><column>feature_1</column><column>feature_2</column></features>
-      <split trainFraction="0.8" seed="2026"/>
+      <features>
+        <column>feature_1</column>
+        <column>feature_2</column>
+      </features>
+      <split trainFraction="0.8" seed="2026"></split>
       <options>
-        <option name="epochs" value="100"/>
-        <option name="threshold" value="0"/>
+        <option name="epochs" value="100"></option>
+        <option name="threshold" value="0"></option>
         <!-- Course default: homogeneous. Set true to append a +1 bias input.
              The update is always y*x/N, or y*x/(N+1) in clamped mode. -->
-        <option name="clamped" value="false"/>
+        <option name="clamped" value="false"></option>
       </options>
     </model>
     <model id="logistic_baseline" type="logistic_regression" run="false">
       <inputMatrix>../results/inputsModel/patients_labeled.csv</inputMatrix>
       <outputDir>../results/models/logistic_baseline</outputDir>
       <targetColumn>aki_label</targetColumn>
-      <features><column>feature_1</column><column>feature_2</column></features>
-      <split trainFraction="0.8" seed="2026"/>
+      <features>
+        <column>feature_1</column>
+        <column>feature_2</column>
+      </features>
+      <split trainFraction="0.8" seed="2026"></split>
       <options>
         <!-- Model/training/Ray settings live in this INI, not inline overrides. -->
-        <option name="config" value="models.example.ini"/>
-        <option name="profile" value="logistic_regression"/>
+        <option name="config" value="models.example.ini"></option>
+        <option name="profile" value="logistic_regression"></option>
       </options>
     </model>
     <model id="mlp_baseline" type="multilayer_perceptron" run="false">
       <inputMatrix>../results/inputsModel/patients_labeled.csv</inputMatrix>
       <outputDir>../results/models/mlp_baseline</outputDir>
       <targetColumn>aki_label</targetColumn>
-      <features><column>feature_1</column><column>feature_2</column></features>
-      <split trainFraction="0.8" seed="2026"/>
+      <features>
+        <column>feature_1</column>
+        <column>feature_2</column>
+      </features>
+      <split trainFraction="0.8" seed="2026"></split>
       <options>
         <!-- Edit hidden_layers / hidden_activations per layer in this INI. -->
-        <option name="config" value="models.example.ini"/>
-        <option name="profile" value="multilayer_perceptron"/>
+        <option name="config" value="models.example.ini"></option>
+        <option name="profile" value="multilayer_perceptron"></option>
       </options>
     </model>
     <model id="multioutput_baseline" type="multi_output_perceptron" run="false">
       <inputMatrix>../results/inputsModel/patients_labeled.csv</inputMatrix>
       <outputDir>../results/models/multioutput_baseline</outputDir>
       <targetColumn>aki_label</targetColumn>
-      <features><column>feature_1</column><column>feature_2</column></features>
-      <split trainFraction="0.8" seed="2026"/>
+      <features>
+        <column>feature_1</column>
+        <column>feature_2</column>
+      </features>
+      <split trainFraction="0.8" seed="2026"></split>
       <options>
         <!-- Linear hard classifier, not a softmax network: scores, not probabilities. -->
-        <option name="config" value="models.example.ini"/>
-        <option name="profile" value="multi_output_perceptron"/>
+        <option name="config" value="models.example.ini"></option>
+        <option name="profile" value="multi_output_perceptron"></option>
       </options>
     </model>
   </models>

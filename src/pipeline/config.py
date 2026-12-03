@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, Protocol
 
 from src.models.data import EVIDENCE_FILTERS
+from src.utils.patient_files import DEFAULT_GROUPING, GROUPING_POLICIES
 
 if TYPE_CHECKING:
     from src.pipeline.registry import ModelRegistry
@@ -47,7 +48,7 @@ class CsvHeaderConfig:
     output_dir: Path
     inputs: tuple[Path, ...]
     fields: tuple[str, ...] = ()
-    grouping: str = "conservative"
+    grouping: str = DEFAULT_GROUPING
     run: bool = False
 
 
@@ -212,9 +213,9 @@ def _preprocessing(element: ET.Element, base: Path) -> PreprocessingConfig:
         entries = _children(node, ("input", "field"), ("input", "field"))
         if not entries["input"]:
             raise ValueError("<csvHeader> requires at least one <input>")
-        grouping = _attribute(node, "grouping", "conservative")
-        if grouping not in {"conservative", "numbered"}:
-            raise ValueError("csvHeader grouping must be conservative or numbered")
+        grouping = _attribute(node, "grouping", DEFAULT_GROUPING)
+        if grouping not in GROUPING_POLICIES:
+            raise ValueError(f"csvHeader grouping must be one of {', '.join(GROUPING_POLICIES)}")
         fields = tuple(_text(item, literal=True) for item in entries["field"])
         if len(set(fields)) != len(fields):
             raise ValueError("csvHeader has duplicate field selections")

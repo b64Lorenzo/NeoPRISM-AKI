@@ -6,6 +6,8 @@ import configparser
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.utils.patient_files import DEFAULT_GROUPING, GROUPING_POLICIES
+
 PHASES = (
     "preoperative",
     "intraoperative",
@@ -63,7 +65,7 @@ class ExtractionConfig:
     operation_mode: str = "combined"
     postoperative_mode: str = "last"
     admission_consistency: str = "if_present"
-    file_grouping: str = "conservative"
+    file_grouping: str = DEFAULT_GROUPING
 
 
 def load_config(path: str | Path) -> ExtractionConfig:
@@ -113,7 +115,7 @@ def load_config(path: str | Path) -> ExtractionConfig:
     operation_mode = choice("operation_mode", ("independent", "combined"), "combined")
     postoperative_mode = choice("postoperative_mode", ("last", "each", "combined"), "last")
     admission_consistency = choice("admission_consistency", ("if_present", "strict"), "if_present")
-    file_grouping = choice("file_grouping", ("conservative", "numbered"), "conservative")
+    file_grouping = choice("file_grouping", GROUPING_POLICIES, DEFAULT_GROUPING)
 
     timestamp_fields = _items(
         parser.get(

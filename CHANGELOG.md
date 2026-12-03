@@ -3,6 +3,55 @@
 Project releases use `vX.Y.Z` tags. See [the release process](docs/release-process.md).
 
 
+## [0.7.2] — 2026-12-03
+
+### Fixed
+
+- Complete the migration to the deterministic `ref_<patient-id>[_<file-part>].csv` filename convention introduced in v0.7.1 across CSV inventories, parameter extraction and XML pipeline configuration.
+- Extend the parameter extraction INI parser to accept `ref` alongside the existing `conservative` and `numbered` grouping policies.
+- Reconcile XML pipeline configuration validation and `pipeline.xsd` with the shared filename grouping policies.
+- Align internal patient-family identification with the shared default grouping policy defined in `src/utils/patient_files.py`.
+- Preserve numerical file-part ordering throughout parameter extraction, ensuring that multipart exports are processed in the correct part sequence.
+- Prevent export-level extraction caused by inconsistent default grouping policies between CSV inspection and parameter extraction when using the corrected default configuration.
+- Preserve existing admission-consistency checks and explicitly selected legacy grouping policies.
+- Clarify availability and value heatmap denominators by reporting the number of displayed identifiers separately from the total number of selected extracted identifiers.
+
+### Changed
+
+- Set `ref` as the default grouping policy across the CSV inventory and parameter extraction runtime configuration.
+- Update `config/parameters.example.ini` to use `file_grouping = ref`.
+- Update `config/pipeline.example.xml` to use `grouping="ref"` for CSV inspection.
+- Extend `config/pipeline.xsd` to support all three filename grouping policies.
+- Clarify the role of `max_patients` in plotting configuration as a display limit rather than a verified cohort size.
+- Update preprocessing documentation, configuration examples and migration instructions to ensure consistent filename-family identification across pipeline stages.
+
+### Testing and verification
+
+- Add synthetic end-to-end regression coverage for multipart patient files, missing initial files, numerical file-part ordering, filename-family identification, parameter extraction, availability plotting and model-input preparation.
+- Verify that multiple CSV exports belonging to the same filename family produce a single family-level extracted identifier.
+- Verify consistency between CSV inventory filename-family counts and parameter extraction summary counts for synthetic fixtures.
+- Preserve individual Markdown summaries for arbitrary selected CSV fields, including complete distinct-value frequencies and field availability statistics.
+- Update existing synthetic fixtures to explicitly select their intended legacy grouping policies where necessary.
+- Preserve regression coverage for XML validation, configuration parsing, operation-aware extraction and admission-consistency checks.
+
+### Safety and migration
+
+- Existing active XML and INI configuration files are not automatically modified. Set `file_grouping = ref` in the active parameter extraction configuration and use the matching grouping policy in XML inventory stages.
+- Regenerate CSV inventories, parameter extraction results, plots and model-input artifacts in fresh output directories to prevent contamination by stale export-level outputs.
+- Reconcile regenerated filename-family identifiers with authoritative clinical identity and admission mappings before interpreting them as independent patients.
+- Reconcile clinical outcome labels with corrected family identifiers before rebuilding labelled model matrices or retraining models.
+- Distinguish raw CSV export counts, filename-family counts, extracted identifier counts and displayed plotting subsets.
+- Keep generated patient-level outputs, raw clinical field inventories and local clinical mappings outside Git.
+
+### Documentation
+
+- Update [CSV inventories and logging](docs/csv-inventory-and-logging.md) to describe the completed filename-grouping migration.
+- Update configuration and preprocessing documentation to clarify family-level extraction, numerical file-part ordering and plotting display limits.
+- Document the requirement to regenerate and reconcile downstream artifacts following grouping-policy changes.
+
+No verified clinical cohort count, clinical validation, calibration or decision-support claim is introduced by this release.
+
+
 ## [0.7.1] — 2026-12-03
 
 ### Added
