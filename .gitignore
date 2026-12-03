@@ -20,3 +20,6 @@ data/labels/*.csv
 /config/inputsModel.ini
 /config/models.ini
 .DS_Store
+*.egg-info/
+build/
+dist/

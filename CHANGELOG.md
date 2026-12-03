@@ -2,6 +2,40 @@
 
 Project releases use `vX.Y.Z` tags. See [the release process](docs/release-process.md).
 
+## [0.6.0] — 2026-12-03
+
+### Added
+
+- Propagate reviewed `aki_evidence` tags (`scr`, `urine_output`, `either`, `both`, `unknown`) from the label CSV into model matrices; add opt-in CLI/XML cohort filters with an `all` default. Evidence is not inferred from raw measurement presence or field names.
+- Write aggregate-only `cohort_summary.json` reports for binary AKI labels and KDIGO stages, with identifier-like features excluded, categorical small-cell/high-cardinality suppression, and numeric-statistic suppression below five observations.
+- Write self-contained validation ROC/AUROC HTML and metrics from continuous held-out validation scores. Multiclass targets use one-vs-rest curves and macro AUROC over defined classes; perceptron scores are identified as uncalibrated decision scores.
+- Extend the patient-level Rosenblatt workflow to `aki_stage` using four independent one-vs-rest binary models while keeping the low-level course update binary.
+
+### Changed
+
+- Write new `pipeline.log` entries in Solar Twin-style readable text: a UTC timestamp, level, component and event followed by allowlisted `key=value` details, without JSON braces or quoted keys. Existing log history is preserved.
+
+### Safety and scope
+
+- Automated verification uses synthetic fixtures only. Summaries and model metrics do not establish clinical validity, calibration, or decision-support suitability.
+
+### Fixed
+
+- Exclude recognizable camelCase identifier aliases from cohort summaries as well as snake_case names.
+- Reject Rosenblatt artifacts that use evidence, identifiers or outcomes as predictors before writing predictions.
+- Require explicit class-column mapping for truncated ROC score matrices and scores for every observed validation class, avoiding silently incorrect AUROC.
+- Preserve single-pass truth iterators when confusion-matrix and ROC reports share them.
+- Preserve the public `src.*` import namespace in built wheels and source distributions, so the installed `python -m src.cli` entry point works outside a source checkout. Exclude test packages and non-code data from wheels.
+- Require `views/.generated-views.json` ownership and unchanged digests before reusing or cleaning view files. Refuse manual files, edited outputs and unmarked legacy views before canonical writes; move legacy `views` aside and regenerate, or use a new output directory.
+- Reconcile generated analysis views to the current operation and patient set on extraction reruns, preventing stale rows from entering downstream per-operation matrices.
+- Reject symlinked operation-view paths/output files and paths resolving outside the configured output root before cleanup or writing.
+- Apply intraoperative cutoffs relative to each operation's recorded start when building `postoperative_mode = each` inputs; reject missing operation starts when the cutoff is configured.
+
+### Documentation and verification
+
+- Clarify `operations.csv` as the operation-window source, document the legacy summary fallback and cutoff clock, and warn that terminal exception text may contain source identifiers even though persistent log fields are allowlisted.
+- Add synthetic integration coverage for CLI and admission-conflict log producers, stale-view reconciliation, and per-operation cutoff behavior.
+
 ## [0.5.0] — 2026-12-02
 
 ### Added

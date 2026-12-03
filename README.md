@@ -38,6 +38,9 @@ are no longer supported. Existing saved models remain usable for inference.
 
 ## Additional models and XML pipeline
 
+The optional `uv build` command builds a wheel and source distribution that preserve the public `src.*` import namespace. The installed entry point is `python -m src.cli`; wheels contain runtime code, not sample configurations, clinical data or tests. Supply configuration and data paths explicitly when using the installed CLI outside a checkout.
+
+
 ```bash
 uv run python -m src.cli logistic-train --config config/models.example.ini --input results/inputsModel/patients_labeled.csv --output results/models/logistic_regression
 uv run python -m src.cli mlp-train --config config/models.example.ini --input results/inputsModel/patients_labeled.csv --output results/models/multilayer_perceptron
