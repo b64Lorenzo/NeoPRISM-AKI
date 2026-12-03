@@ -257,11 +257,11 @@ def _safe_patient_id(value: str) -> str:
     return value
 
 
-def _patient_id(paths: tuple[Path, ...]) -> str:
+def _patient_id(paths: tuple[Path, ...], *, grouping: str = "conservative") -> str:
     """Identify a family using the shared filename utility."""
     siblings = {path.stem for path in paths}
 
-    families = {patient_family(path, siblings)[0] for path in paths}
+    families = {patient_family(path, siblings, grouping=grouping)[0] for path in paths}
 
     if len(families) != 1:
         raise ValueError(f"Inconsistent patient filename family: {paths}")
@@ -737,13 +737,13 @@ def extract_parameters(
     if not files:
         raise ValueError("No input CSV files found")
 
-    groups = group_patient_files(files)
+    groups = group_patient_files(files, grouping=config.file_grouping)
 
     patient_results = []
     used_ids = set()
     for group in groups:
         paths = tuple(Path(path).resolve() for path in group)
-        patient_id = _patient_id(paths)
+        patient_id = _patient_id(paths, grouping=config.file_grouping)
         if patient_id in used_ids:
             raise ValueError(f"Duplicate patient ID across directories: {patient_id}")
         used_ids.add(patient_id)

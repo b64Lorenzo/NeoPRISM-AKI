@@ -63,6 +63,7 @@ class ExtractionConfig:
     operation_mode: str = "combined"
     postoperative_mode: str = "last"
     admission_consistency: str = "if_present"
+    file_grouping: str = "conservative"
 
 
 def load_config(path: str | Path) -> ExtractionConfig:
@@ -112,6 +113,7 @@ def load_config(path: str | Path) -> ExtractionConfig:
     operation_mode = choice("operation_mode", ("independent", "combined"), "combined")
     postoperative_mode = choice("postoperative_mode", ("last", "each", "combined"), "last")
     admission_consistency = choice("admission_consistency", ("if_present", "strict"), "if_present")
+    file_grouping = choice("file_grouping", ("conservative", "numbered"), "conservative")
 
     timestamp_fields = _items(
         parser.get(
@@ -344,4 +346,5 @@ def load_config(path: str | Path) -> ExtractionConfig:
         operation_mode=operation_mode,
         postoperative_mode=postoperative_mode,
         admission_consistency=admission_consistency,
+        file_grouping=file_grouping,
     )

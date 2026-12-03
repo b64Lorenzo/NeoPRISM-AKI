@@ -100,7 +100,7 @@ def two_operations(root):
         [160, 'operation start', 20], [220, 'operation end', 30],
         [250, '', 31], [400, 'admission end', ''],
     ])
-    second = records(root / 'synthetic_1.csv', [
+    second = records(root / 'synthetic_part1.csv', [
         [400, 'admission end', ''], [340, 'operation end', 50],
         [280, 'operation start', 40], [100, 'admission start', ''],
     ])
