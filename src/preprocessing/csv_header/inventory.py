@@ -13,16 +13,19 @@ from __future__ import annotations
 
 import csv
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from html import escape
 from io import StringIO
 from pathlib import Path
-from typing import Iterable
 
+from src.preprocessing.csv_header.publication import (
+    discover_report_inputs,
+    validate_report_targets,
+)
 from src.utils.patient_files import (
-    discover_csv_files,
+    group_patient_files,
     patient_family,
 )
-
 
 _MAX_HEADER_BYTES = 1_000_000
 
@@ -69,7 +72,7 @@ def _delimiter_from_header(sample: str) -> str:
     return ","
 
 
-def _read_header(path: Path) -> list[str]:
+def _read_layout(path: Path) -> tuple[list[str], str, str]:
     """Read only the first CSV record, including quoted newlines."""
     with path.open("rb") as stream:
         first_line = stream.readline(_MAX_HEADER_BYTES + 1)
@@ -131,7 +134,12 @@ def _read_header(path: Path) -> list[str]:
         if not header or all(not field for field in header):
             raise ValueError(f"Empty CSV header: {path}")
 
-        return header
+        return header, encoding, delimiter
+
+
+def _read_header(path: Path) -> list[str]:
+    """Read a bounded logical header, without opening any data records."""
+    return _read_layout(path)[0]
 
 
 # ---------------------------------------------------------------------
@@ -178,15 +186,18 @@ def write_csv_header_descriptions(
     output_directory: str | Path,
     inventory_output: str | Path,
     summary_output: str | Path,
+    *,
+    grouping: str = "conservative",
 ) -> dict[str, int]:
     """Generate header inventory and Markdown summary.
 
-    Patient families are identified using same-directory
-    filename siblings, rather than suffix matching alone.
+    Filename families are a convention, not a verified patient count.
+    Bare numeric suffixes are interpreted only with explicit opt-in.
 
     Patient data rows are never loaded.
     """
     sources = [Path(item).resolve() for item in inputs]
+    group_patient_files((), grouping=grouping)
 
     if not sources:
         raise ValueError("At least one CSV input is required")
@@ -200,7 +211,8 @@ def write_csv_header_descriptions(
             "Inventory and summary output paths must differ"
         )
 
-    paths = discover_csv_files(sources, output_dir)
+    paths = discover_report_inputs(sources, output_dir)
+    validate_report_targets((inventory_output, summary_output), paths)
 
     if inventory in paths or summary in paths:
         raise ValueError(
@@ -248,6 +260,7 @@ def write_csv_header_descriptions(
         base, part = patient_family(
             path,
             stems_by_parent[path.parent],
+            grouping=grouping,
         )
 
         family_key = (path.parent, base)
@@ -342,7 +355,8 @@ def write_csv_header_descriptions(
         "Keep this report private.",
         "",
         f"- CSV files: {len(files)}",
-        f"- Patient families: {len(families)}",
+        f"- Filename families: {len(families)} (not a verified patient count)",
+        f"- Grouping policy: {grouping}",
         f"- Distinct headers: {len(frequency)}",
         f"- Headers in every file: {shared_headers}",
         f"- Distinct ordered schemas: {len(schemas)}",
@@ -411,9 +425,9 @@ def write_csv_header_descriptions(
         "",
         "## Patient filename families",
         "",
-        "Numbered files are grouped only when the base "
-        "file exists or multiple numbered sibling files "
-        "share the same base in the same directory.",
+        ("Conservative grouping recognizes explicit `_partN` or `_part_N` "
+         "shards only. Bare numeric suffixes remain distinct unless "
+         "the `numbered` convention was explicitly selected."),
         "",
         "Zero-padded suffixes such as `_01` are not "
         "interpreted as file parts.",

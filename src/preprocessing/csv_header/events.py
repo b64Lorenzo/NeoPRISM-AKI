@@ -1,10 +1,19 @@
 """Streaming inventory of Epic event strings; no patient identifiers in global report."""
 from __future__ import annotations
+
 import csv
 from collections import Counter, defaultdict
 from pathlib import Path
+
+from src.preprocessing.csv_header.publication import (
+    discover_report_inputs,
+    validate_report_targets,
+)
 from src.utils.csv_utils import csv_encoding_and_dialect, normalise
-from src.utils.patient_files import discover_csv_files, group_patient_files, patient_family
+from src.utils.patient_files import (
+    group_patient_files,
+    patient_family,
+)
 
 EVENT_FIELDS = ('epic.EVENTS.EVENT', 'epic.EVENT.name')
 MISSING = {'', 'na', 'n/a', 'null', 'none', 'nan'}
@@ -12,12 +21,13 @@ MISSING = {'', 'na', 'n/a', 'null', 'none', 'nan'}
 def _md(value: object) -> str:
     return str(value).replace('\\', '\\\\').replace('|', '\\|').replace('\n', ' ').replace('\r', ' ')
 
-def write_event_reports(inputs, output_directory):
+def write_event_reports(inputs, output_directory, *, grouping="conservative", exclude_directory=None):
     """Generate global event values and patient-by-event counts."""
     out = Path(output_directory).resolve()
+    files = discover_report_inputs(inputs, exclude_directory or out)
+    validate_report_targets((Path(output_directory) / name for name in ("event_values.csv", "patient_events.csv", "event_values_summary.md")), files)
     out.mkdir(parents=True, exist_ok=True)
-    files = discover_csv_files(inputs, out)
-    groups = group_patient_files(files)
+    groups = group_patient_files(files, grouping=grouping)
     global_counts = Counter()
     global_files = defaultdict(set)
     per_patient = Counter()
@@ -27,7 +37,7 @@ def write_event_reports(inputs, output_directory):
     used_ids = set()
     for group in groups:
         siblings = {p.stem for p in group}
-        patient_ids = {patient_family(p, siblings)[0] for p in group}
+        patient_ids = {patient_family(p, siblings, grouping=grouping)[0] for p in group}
         if len(patient_ids) != 1:
             raise ValueError(f'Inconsistent patient family: {group}')
         patient_id = next(iter(patient_ids))
