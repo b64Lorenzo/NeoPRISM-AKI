@@ -41,6 +41,7 @@ def _operation_label_rows(labels, source):
                 'aki_stage': outcome.get('stage'),
                 'label_status': outcome.get('status', 'unknown'),
                 'label_reason': outcome.get('reason', 'no_operation_label'),
+                'aki_evidence': result.get('aki_evidence', 'unknown'),
                 'highest_observed_stage': result.get('highest_observed_stage'),
                 'operation_count': result.get('operation_count'),
                 'assessed_operations': result.get('assessed_operations'),
@@ -69,14 +70,20 @@ def _build_each_operation(config, catalog, *, require_labels):
         operation_id = int(match.group(1))
         observations, patients = load_observations(path, catalog)
         windows = load_operation_windows(path, patients)
+        operation_starts = {}
         for patient in patients:
-            if [window.operation_id for window in windows[patient]] != [operation_id]:
+            patient_windows = windows[patient]
+            if [window.operation_id for window in patient_windows] != [operation_id]:
                 raise ValueError(f'Operation view {path.name} has inconsistent metadata for {patient}')
-        operation_views.append((operation_id, path, observations, patients))
+            start = patient_windows[0].start
+            if config.cutoff_minutes is not None and start is None:
+                raise ValueError('cutoff_minutes requires a known operation start in every operation view')
+            operation_starts[patient] = start
+        operation_views.append((operation_id, path, observations, patients, operation_starts))
     if not operation_views:
         raise ValueError(f'No independent operation views found under {views}')
 
-    all_patients = sorted({patient for _, _, _, patients in operation_views for patient in patients})
+    all_patients = sorted({patient for _, _, _, patients, _ in operation_views for patient in patients})
     labels = (
         resolve_labels(config.extracted_dir, all_patients, config.label_settings)
         if require_labels else {}
@@ -100,12 +107,14 @@ def _build_each_operation(config, catalog, *, require_labels):
     unlabeled = 0
     all_patients_seen = set()
 
-    for operation_id, view, observations, patients in operation_views:
+    for operation_id, view, observations, patients, operation_starts in operation_views:
         grouped = defaultdict(list)
         for row in observations:
-            if (config.cutoff_minutes is not None and row.phase == 'intraoperative'
-                    and (row.timestamp is None or row.timestamp > config.cutoff_minutes)):
-                continue
+            if config.cutoff_minutes is not None and row.phase == 'intraoperative':
+                operation_start = operation_starts[row.patient_id]
+                if (row.timestamp is None or operation_start is None
+                        or row.timestamp - operation_start > config.cutoff_minutes):
+                    continue
             grouped[(row.patient_id, row.key)].append(row)
         for rows in grouped.values():
             rows.sort(key=lambda row: (row.timestamp is None, row.timestamp if row.timestamp is not None else 0))
@@ -115,7 +124,7 @@ def _build_each_operation(config, catalog, *, require_labels):
         )
         fields = ['patient_id', *config.features]
         if require_labels:
-            fields += ['aki_label', 'aki_stage', 'label_status', 'label_reason']
+            fields += ['aki_label', 'aki_stage', 'label_status', 'label_reason', 'aki_evidence']
         output.parent.mkdir(parents=True, exist_ok=True)
         labeled_count = {-1: 0, 1: 0}
         missing_count = defaultdict(int)
@@ -136,6 +145,7 @@ def _build_each_operation(config, catalog, *, require_labels):
                 row['aki_stage'] = '' if stage is None else stage
                 row['label_status'] = outcome.get('status', 'unknown')
                 row['label_reason'] = outcome.get('reason', 'no_operation_label')
+                row['aki_evidence'] = result.get('aki_evidence', 'unknown')
                 if binary is None:
                     unlabeled += 1
                 else:
@@ -148,6 +158,7 @@ def _build_each_operation(config, catalog, *, require_labels):
                     'aki_stage': row['aki_stage'],
                     'label_status': row['label_status'],
                     'label_reason': row['label_reason'],
+                    'aki_evidence': result.get('aki_evidence', 'unknown'),
                     'highest_observed_stage': result.get('highest_observed_stage'),
                     'operation_count': result.get('operation_count'),
                     'assessed_operations': result.get('assessed_operations'),
@@ -177,7 +188,7 @@ def _build_each_operation(config, catalog, *, require_labels):
         sidecar = config.output_dir / 'operation_labels.csv'
         sidecar_fields = [
             'patient_id', 'operation_id', 'aki_label', 'aki_stage', 'label_status',
-            'label_reason', 'highest_observed_stage', 'operation_count',
+            'label_reason', 'aki_evidence', 'highest_observed_stage', 'operation_count',
             'assessed_operations', 'postoperative_mode', 'label_source',
         ]
         with sidecar.open('w', newline='', encoding='utf8') as stream:
@@ -246,7 +257,7 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
         rows.sort(key=lambda r:(r.timestamp is None, r.timestamp if r.timestamp is not None else 0))
     config.output_dir.mkdir(parents=True,exist_ok=True)
     output=config.output_dir/('patients_labeled.csv' if require_labels else 'patients_unlabeled.csv')
-    fields=['patient_id',*config.features]+(['aki_label','aki_stage','label_status','label_reason'] if require_labels else [])
+    fields=['patient_id',*config.features]+(['aki_label','aki_stage','label_status','label_reason','aki_evidence'] if require_labels else [])
     excluded=0; counts={-1:0,1:0}; missing: defaultdict[str, int] = defaultdict(int)
     with output.open('w',newline='',encoding='utf8') as f:
         writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader()
@@ -262,6 +273,7 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
                 patient_row['aki_stage']='' if result.get('stage') is None else result['stage']
                 patient_row['label_status']=result.get('status','unknown')
                 patient_row['label_reason']=result.get('reason','no_label')
+                patient_row['aki_evidence']=result.get('aki_evidence','unknown')
                 if label is None: excluded+=1
                 else: counts[label]+=1
             writer.writerow(patient_row)
@@ -269,7 +281,7 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
     if operation_label_rows:
         sidecar_fields = [
             'patient_id', 'operation_id', 'aki_label', 'aki_stage', 'label_status',
-            'label_reason', 'highest_observed_stage', 'operation_count',
+            'label_reason', 'aki_evidence', 'highest_observed_stage', 'operation_count',
             'assessed_operations', 'postoperative_mode', 'label_source',
         ]
         with sidecar_path.open('w', newline='', encoding='utf8') as stream:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from src.models.classification import fit, predict_csv
 from src.models.contracts import HIDDEN_ACTIVATIONS
+from src.models.data import EVIDENCE_FILTERS
 
 
 def train_command(args):
@@ -29,6 +30,7 @@ def train_command(args):
         features=args.features,
         train_fraction=args.train_fraction,
         seed=args.seed,
+        evidence_filter=args.evidence_filter,
         epochs=args.max_epochs,
         model_config=args.config,
         profile=args.profile,
@@ -76,6 +78,12 @@ def register_parser(commands):
         )
         train.add_argument("--train-fraction", type=float, default=0.8)
         train.add_argument("--seed", type=int, default=2026)
+        train.add_argument(
+            "--evidence-filter",
+            choices=tuple(EVIDENCE_FILTERS),
+            default="all",
+            help="Opt-in reviewed AKI evidence cohort filter (default: all)",
+        )
         train.add_argument(
             "--max-epochs", type=int, help="Without INI only; default 1000"
         )

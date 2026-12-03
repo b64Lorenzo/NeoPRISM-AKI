@@ -61,6 +61,13 @@ def test_model_profile_executes_real_ray_and_artifact_prediction_needs_no_ray(
     assert result["training"]["execution"]["backend"] == "ray"
     assert result["training"]["execution"]["worker_pid"] != os.getpid()
     assert not ray.is_initialized()
+    metrics = json.loads((output / "validation/metrics.json").read_text())
+    assert metrics["roc"]["average"] == "macro_ovr"
+    assert metrics["roc"]["score_kind"] == (
+        "decision_score" if kind == "multi_output_perceptron" else "probability"
+    )
+    assert (output / "validation/roc_curve.html").is_file()
+    assert (output / "cohort_summary.json").is_file()
     artifact = output / "model.json"
     saved = json.loads(artifact.read_text())
     if kind == "multilayer_perceptron":

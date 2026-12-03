@@ -1,19 +1,39 @@
 import csv
 import json
 from pathlib import Path
+
+from src.models.contracts import is_forbidden_predictor
 from src.models.rosenblatt_perceptron.core import Perceptron
+from src.models.rosenblatt_perceptron.ovr import RosenblattOneVsRest
 from src.models.rosenblatt_perceptron.transform import Transformer
 
-def load_artifact(path):
+
+def load_artifact(
+    path: str | Path,
+) -> tuple[Perceptron | RosenblattOneVsRest, Transformer]:
     data=json.loads(Path(path).read_text(encoding='utf8'))
-    if data.get('schema_version')!=1 or data.get('model_type')!='binary_rosenblatt_perceptron':
+    if data.get('schema_version')!=1:
         raise ValueError('Unsupported model artifact')
     transform=Transformer.from_dict(data['transformer'])
-    weights=data['weights'];bias=data['bias']
+    if any(is_forbidden_predictor(feature) for feature in transform.features):
+        raise ValueError('Artifact contains outcome or metadata predictors')
     expected=len(transform.transform_one({}))
-    if not isinstance(weights,list) or len(weights)!=expected:
-        raise ValueError('Model weights/transform dimension mismatch')
-    model=Perceptron([float(w) for w in weights],float(bias),float(data['threshold']))
+    model_type=data.get('model_type')
+    if model_type=='binary_rosenblatt_perceptron':
+        weights=data['weights'];bias=data['bias']
+        if not isinstance(weights,list) or len(weights)!=expected:
+            raise ValueError('Model weights/transform dimension mismatch')
+        model=Perceptron([float(w) for w in weights],float(bias),float(data['threshold']))
+    elif model_type=='multiclass_rosenblatt_perceptron':
+        if data.get('target_column')!='aki_stage':
+            raise ValueError('Multiclass Rosenblatt artifact requires aki_stage')
+        model=RosenblattOneVsRest.from_dict(data)
+        if model.classes != (0, 1, 2, 3) or any(
+            len(item.weights) != expected for item in model.models
+        ):
+            raise ValueError('Model classes/transform dimensions do not match target')
+    else:
+        raise ValueError('Unsupported model artifact')
     return model,transform
 
 def predict_csv(artifact,input_csv,output_csv):
@@ -27,9 +47,33 @@ def predict_csv(artifact,input_csv,output_csv):
         raise ValueError('Duplicate patient IDs in novel data')
     output=Path(output_csv);output.parent.mkdir(parents=True,exist_ok=True)
     with output.open('w',newline='',encoding='utf8') as f:
-        writer=csv.DictWriter(f,fieldnames=['patient_id','predicted_label','decision_score'])
-        writer.writeheader()
-        for row in rows:
-            score=model.score(transform.transform_one(row))
-            writer.writerow({'patient_id':row['patient_id'],'predicted_label':1 if score>=0 else -1,'decision_score':score})
+        if isinstance(model, RosenblattOneVsRest):
+            labels = model.classes
+            writer=csv.DictWriter(
+                f,
+                fieldnames=[
+                    'patient_id',
+                    'predicted_label',
+                    *[f'decision_score_{label}' for label in labels],
+                ],
+            )
+            writer.writeheader()
+            features = [transform.transform_one(row) for row in rows]
+            predictions = model.predict(features)
+            score_rows = model.decision_function(features)
+            for row, prediction, scores in zip(rows, predictions, score_rows):
+                writer.writerow({
+                    'patient_id': row['patient_id'],
+                    'predicted_label': prediction,
+                    **{
+                        f'decision_score_{label}': score
+                        for label, score in zip(labels, scores)
+                    },
+                })
+        else:
+            writer=csv.DictWriter(f,fieldnames=['patient_id','predicted_label','decision_score'])
+            writer.writeheader()
+            for row in rows:
+                score=model.score(transform.transform_one(row))
+                writer.writerow({'patient_id':row['patient_id'],'predicted_label':1 if score>=0 else -1,'decision_score':score})
     return len(rows)

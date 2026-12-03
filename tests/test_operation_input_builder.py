@@ -154,6 +154,44 @@ def test_each_mode_writes_separate_patient_tables_and_operation_label_sidecar(tm
     assert summary['operation_tables']['2']['patients'] == 1
 
 
+def test_each_mode_cutoff_is_relative_to_operation_start(tmp_path):
+    config = setup_builder(tmp_path)
+    config_path = tmp_path / 'config/inputsModel.ini'
+    config_path.write_text(
+        config_path.read_text(encoding='utf8').replace(
+            'aggregation = patient_mean',
+            'aggregation = patient_mean\ncutoff_minutes = 60',
+        ),
+        encoding='utf8',
+    )
+    config = load_config(config_path)
+
+    second_view = config.extracted_dir / 'views/operations/operation_002'
+    write_rows(second_view / 'intraoperative/p1.csv', [
+        {
+            'time_minutes': '350', 'parameter_id': 'pulse', 'value': '20',
+            'unit': 'bpm', 'type': 'numeric', 'source_field': 'epic.pulse',
+            'value_origin': 'observed', 'operation_id': '2',
+        },
+        {
+            'time_minutes': '361', 'parameter_id': 'pulse', 'value': '22',
+            'unit': 'bpm', 'type': 'numeric', 'source_field': 'epic.pulse',
+            'value_origin': 'observed', 'operation_id': '2',
+        },
+    ])
+    (second_view / 'operations.csv').write_text(
+        'patient_id,operation_id,operation_start_minutes,operation_end_minutes,postoperative_end_minutes\n'
+        'p1,2,300,360,500\n',
+        encoding='utf8',
+    )
+
+    report = build(config)
+
+    with Path(report['input_files'][1]).open(newline='', encoding='utf8') as input_file:
+        table = list(csv.DictReader(input_file))
+    assert table[0]['intraoperative/pulse'] == '20'
+
+
 def test_each_mode_unlabeled_rebuild_removes_stale_operation_label_sidecar(tmp_path):
     config = setup_builder(tmp_path)
     build(config)

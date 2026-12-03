@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, Protocol
 
+from src.models.data import EVIDENCE_FILTERS
+
 if TYPE_CHECKING:
     from src.pipeline.registry import ModelRegistry
 
@@ -57,6 +59,7 @@ class ModelConfig:
     features: tuple[str, ...]
     train_fraction: float
     seed: int
+    evidence_filter: str = "all"
     run: bool = False
     source_dir: Path | None = None
 
@@ -222,9 +225,14 @@ def _preprocessing(element: ET.Element, base: Path) -> PreprocessingConfig:
 
 
 def _model(element: ET.Element, base: Path) -> tuple[ModelConfig, dict[str, str]]:
-    _attributes(element, ("id", "type"), ("run",))
+    _attributes(element, ("id", "type"), ("run", "evidenceFilter"))
     identifier = _attribute(element, "id")
     model_type = _attribute(element, "type")
+    evidence_filter = _attribute(element, "evidenceFilter", "all")
+    if evidence_filter not in EVIDENCE_FILTERS:
+        raise ValueError(
+            "evidenceFilter must be one of: " + ", ".join(EVIDENCE_FILTERS)
+        )
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", identifier):
         raise ValueError("Model id must match [A-Za-z_][A-Za-z0-9_.-]*")
     if not re.fullmatch(r"[a-z][a-z0-9_]*", model_type):
@@ -279,6 +287,7 @@ def _model(element: ET.Element, base: Path) -> tuple[ModelConfig, dict[str, str]
         features=features,
         train_fraction=fraction,
         seed=parse_integer(_attribute(split, "seed"), "seed"),
+        evidence_filter=evidence_filter,
         run=_boolean(element, "run"),
         source_dir=base,
     )

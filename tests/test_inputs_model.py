@@ -1,8 +1,10 @@
 import csv
 from pathlib import Path
+
 import pytest
-from src.preprocessing.inputsModel.config import load_config
+
 from src.preprocessing.inputsModel.builder import build
+from src.preprocessing.inputsModel.config import load_config
 from src.preprocessing.inputsModel.labels import parse_label
 
 
@@ -56,7 +58,7 @@ aggregation = patient_mean
 kind = binary
 column = aki_label
 ''')
-    (root/'data/labels/aki_labels.csv').write_text('patient_id,aki_label\nref_001,-1\nref_002,\n')
+    (root/'data/labels/aki_labels.csv').write_text('patient_id,aki_label,aki_evidence\nref_001,-1,scr\nref_002,,unknown\n')
     for pid,age,sex in [('ref_001','5','F'),('ref_002','7','M')]:
         with (root/f'results/parameters/preoperative/{pid}.csv').open('w',newline='') as f:
             w=csv.writer(f)
@@ -72,7 +74,10 @@ column = aki_label
         rows=list(csv.DictReader(f))
     assert rows[0]['preoperative/age']=='5'
     assert rows[1]['aki_label']==''
-    assert list(rows[0])==['patient_id','preoperative/age','preoperative/sex','aki_label','aki_stage','label_status','label_reason']
+    assert rows[0]['aki_evidence']=='scr'
+    assert rows[1]['aki_evidence']=='unknown'
+    assert list(rows[0])==['patient_id','preoperative/age','preoperative/sex','aki_label','aki_stage','label_status','label_reason','aki_evidence']
     result2=build(config,require_labels=False)
     assert result2['patients']==2
-    assert 'aki_label' not in next(csv.DictReader(Path(result2['input_file']).open()))
+    with Path(result2['input_file']).open(newline='', encoding='utf8') as stream:
+        assert 'aki_label' not in next(csv.DictReader(stream))

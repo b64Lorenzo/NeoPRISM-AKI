@@ -1,8 +1,8 @@
-# Binary Rosenblatt perceptron baseline
+# Rosenblatt perceptron baseline
 
 ## Package layout
 
-`src/models/rosenblatt_perceptron/` contains `core.py` (Rosenblatt update), `transform.py` (training-only fitted transforms), `training.py` (patient-disjoint stratified holdout and model export), `run.py` (CLI), `validation/metrics.py`, `validation/report.py`, `execution/predict.py` and `tests/test_model.py`.
+`src/models/rosenblatt_perceptron/` contains `core.py` (binary Rosenblatt update), `ovr.py` (stage one-vs-rest wrapper), `transform.py` (training-only fitted transforms), `training.py` (patient-disjoint holdout and model export), `run.py` (CLI), `validation/metrics.py`, `validation/report.py`, `execution/predict.py` and tests.
 
 The directory is outside preprocessing, intentionally separating clinical feature construction from model fitting, evaluation and execution. Python package name uses `rosenblatt_perceptron` rather than a folder containing spaces.
 
@@ -67,6 +67,14 @@ Nonconvergence within a finite budget is not proof of nonseparability.
 python -m src.cli rosenblatt-train --input results/inputsModel/patients_labeled.csv --output results/models/rosenblatt_perceptron --train-fraction 0.8 --seed 2026 --max-epochs 100
 ```
 
+By default this trains the binary `aki_label` target (`-1/+1`). To train the
+four-stage outcome, the patient workflow trains four independent one-vs-rest
+Rosenblatt models:
+
+```bash
+uv run python -m src.cli rosenblatt-train --target-column aki_stage --input results/inputsModel/patients_labeled.csv --output results/models/rosenblatt_stage --max-epochs 100
+```
+
 To learn an intercept, add `--clamped`:
 
 ```bash
@@ -79,16 +87,16 @@ The default budget is 100, matching the course's **low-level trainer**; the cour
 study CLI's `N * nD` default concerns independent trials, not patient count, and
 is not applied to this single-cohort workflow.
 
-Unknown labels are excluded; both classes need at least two patients for a stratified holdout. Training-only numeric median imputation and standardisation, categorical one-hot encoding and missingness indicators are stored in `model.json`. Outputs include `split.json` (sensitive IDs), `validation/predictions.csv`, `validation/metrics.json`, `validation/confusion_matrix.csv`, `validation/confusion_matrix.html` (self-contained interactive Plotly), and optionally `validation/confusion_matrix.png` when matplotlib is installed. The confusion-matrix implementation is shared with other classifiers through `src/models/evaluation/`.
+Unknown labels are excluded; binary targets need at least two patients per class, and stage targets need at least two patients per observed stage for a stratified holdout. Training-only numeric median imputation and standardisation, categorical one-hot encoding and missingness indicators are stored in `model.json`. Outputs include `split.json` (sensitive IDs), `cohort_summary.json` (aggregate-only, no IDs), `validation/predictions.csv`, `validation/metrics.json`, `validation/roc_curve.html`, `validation/confusion_matrix.csv`, and `validation/confusion_matrix.html`; PNG charts are optional when matplotlib is installed. `cohort_summary.json` covers both targets before evidence filtering and splitting; categorical values in cells under five and numeric statistics based on fewer than five observations are suppressed. This is simple suppression, not a formal de-identification guarantee.
 
-The confusion matrix rows are true labels, columns predicted labels, in order `[-1,+1]`:
+The confusion matrix rows are true labels and columns predicted labels. Binary order is `[-1,+1]`; stage order is `[0,1,2,3]`, including absent classes. For the binary target:
 
 ```
 [[TN, FP],
  [FN, TP]]
 ```
 
-Metrics include accuracy, AKI precision/recall/F1, specificity, negative predictive value, balanced accuracy, class supports and tie-aware ROC AUC of **raw decision scores**. Undefined metrics are JSON null, not artificially set to zero. ROC AUC measures discrimination only; perceptron scores are not calibrated probabilities. With small clinical datasets, report class counts and uncertainty; a single split is preliminary.
+Binary reports include accuracy, AKI precision/recall/F1, sensitivity, specificity, negative predictive value, balanced accuracy and class supports. Stage reports include accuracy, per-class support/precision/recall/F1, macro metrics and balanced accuracy. Binary evaluation reports tie-aware ROC AUROC for the positive `AKI (+1)` class. Stage evaluation reports a one-vs-rest curve for each defined class and macro AUROC as the unweighted mean of defined class AUROCs; classes without both positives and negatives in the validation set are listed as undefined and excluded from that mean. All curves use continuous held-out validation scores, not hard predictions. Binary and stage Rosenblatt scores are uncalibrated decision scores, not probabilities. Undefined metrics remain JSON `null`. ROC AUROC measures discrimination only; a single holdout is preliminary research evidence.
 
 ## Execution on novel data
 
@@ -96,7 +104,7 @@ Metrics include accuracy, AKI precision/recall/F1, specificity, negative predict
 python -m src.cli rosenblatt-predict --model results/models/rosenblatt_perceptron/model.json --input results/inputsModel/patients_unlabeled.csv --output results/models/rosenblatt_perceptron/novel_predictions.csv
 ```
 
-The inference command loads a frozen JSON model and its training-fitted feature transform, checks the input schema, and writes one row per patient with predicted label and linear decision score. It does **not** refit on novel patients, and does not require or output clinical outcome labels. Never use these predictions as clinical advice without external validation.
+The inference command loads a frozen JSON model and its training-fitted feature transform, checks the input schema, and writes predicted labels without clinical truth. The binary artifact exports `decision_score`; an `aki_stage` artifact exports one raw `decision_score_<stage>` column per stage. It does **not** refit on novel patients and does not require or output clinical outcomes. Perceptron scores are uncalibrated, not probabilities. Never use these predictions as clinical advice without external validation.
 
 ## Migration from the earlier adaptation
 
@@ -128,7 +136,4 @@ weights, for multiple dimensions, epoch budgets, positive/zero/negative threshol
 and homogeneous/clamped modes. The application has no runtime dependency on the
 other local repository.
 
-The baseline remains binary. Four-stage classification is available in the
-separate logistic-regression and MLP packages; see [classification models](classification-models.md).
-Group-aware repeated-episode splitting, calibration and dynamic risk prediction
-remain future extensions.
+The low-level course algorithm in `core.py` remains binary. The patient-level workflow also accepts `aki_stage` by training four independent one-vs-rest models; each stage score comes from a separately trained binary perceptron. This is a documented modeling assumption, not a calibration method or clinical validation. Group-aware repeated-episode splitting, calibration and dynamic risk prediction remain future extensions.

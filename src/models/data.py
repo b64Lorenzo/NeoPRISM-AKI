@@ -7,9 +7,43 @@ from math import isfinite
 from pathlib import Path
 from statistics import mean, median, pstdev
 
-from src.models.contracts import OUTCOME_COLUMNS, TARGETS, is_forbidden_predictor
+from src.models.contracts import (
+    METADATA_COLUMNS,
+    OUTCOME_COLUMNS,
+    TARGETS,
+    is_forbidden_predictor,
+)
 
 UNKNOWN = {"", "unknown", "undetermined", "na", "n/a", "none", "null", "?", "nan"}
+EVIDENCE_TAGS = {"scr", "urine_output", "either", "both", "unknown"}
+EVIDENCE_FILTERS = {
+    "all": None,
+    "scr": {"scr", "both"},
+    "urine_output": {"urine_output", "both"},
+    "either": {"scr", "urine_output", "either", "both"},
+    "both": {"both"},
+}
+
+
+def select_evidence_cohort(rows, evidence_filter="all"):
+    """Return the reviewed evidence cohort and the number excluded by its filter."""
+    if not isinstance(evidence_filter, str) or evidence_filter not in EVIDENCE_FILTERS:
+        raise ValueError("Unknown evidence filter; expected all, scr, urine_output, either, or both")
+    if evidence_filter != "all" and any("aki_evidence" not in row for row in rows):
+        raise ValueError(f"Evidence filter {evidence_filter!r} requires aki_evidence metadata")
+    has_metadata = any("aki_evidence" in row for row in rows)
+    selected, excluded = [], 0
+    for row in rows:
+        raw = (row.get("aki_evidence") or "").strip().casefold()
+        tag = "unknown" if raw in UNKNOWN else raw
+        if has_metadata and tag not in EVIDENCE_TAGS:
+            raise ValueError("Invalid AKI evidence tag; expected scr, urine_output, either, both, or unknown")
+        allowed = EVIDENCE_FILTERS[evidence_filter]
+        if allowed is not None and tag not in allowed:
+            excluded += 1
+        else:
+            selected.append(row)
+    return selected, excluded
 
 
 def read_matrix(path, *, target_column="aki_label", features=None, require_target=True):
@@ -29,7 +63,11 @@ def read_matrix(path, *, target_column="aki_label", features=None, require_targe
         selected = (
             list(features)
             if features is not None
-            else [key for key in fields if key not in OUTCOME_COLUMNS]
+            else [
+                key
+                for key in fields
+                if key not in OUTCOME_COLUMNS | METADATA_COLUMNS
+            ]
         )
         if not selected or len(set(selected)) != len(selected):
             raise ValueError("Features must be nonempty and distinct")

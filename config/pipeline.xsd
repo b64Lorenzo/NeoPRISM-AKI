@@ -21,6 +21,16 @@
     <xs:annotation><xs:documentation>Training fraction strictly between zero and one.</xs:documentation></xs:annotation>
     <xs:restriction base="xs:double"><xs:minExclusive value="0"/><xs:maxExclusive value="1"/></xs:restriction>
   </xs:simpleType>
+  <xs:simpleType name="EvidenceFilter">
+    <xs:annotation><xs:documentation>Optional reviewed AKI-evidence cohort restriction.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="all"/>
+      <xs:enumeration value="scr"/>
+      <xs:enumeration value="urine_output"/>
+      <xs:enumeration value="either"/>
+      <xs:enumeration value="both"/>
+    </xs:restriction>
+  </xs:simpleType>
 
   <xs:complexType name="Extraction">
     <xs:annotation><xs:documentation>Parameter extraction; XML explicitly owns input and output paths.</xs:documentation></xs:annotation>
@@ -73,7 +83,7 @@
     <xs:attribute name="seed" type="xs:nonNegativeInteger" use="required"/>
   </xs:complexType>
   <xs:complexType name="Options">
-    <xs:annotation><xs:documentation>Plugin-specific settings. Ray classifiers accept config (model INI path relative to XML) and optional profile, exclusively rather than inline training options. Enabled model INIs are validated before execution; disabled references are not opened. Legacy inline options remain supported. Rosenblatt uses epochs, a finite update threshold, and clamped; its dimension-normalized update rate is fixed. The hard multi_output_perceptron supports only epochs and learning_rate inline.</xs:documentation></xs:annotation>
+    <xs:annotation><xs:documentation>Plugin-specific settings. Ray classifiers accept config (model INI path relative to XML) and optional profile, exclusively rather than inline training options. Enabled model INIs are validated before execution; disabled references are not opened. Legacy inline options remain supported. Rosenblatt uses epochs, a finite update threshold, and clamped; its dimension-normalized update rate is fixed. For aki_stage, the patient workflow trains one binary model per stage using one-vs-rest. The hard multi_output_perceptron supports only epochs and learning_rate inline.</xs:documentation></xs:annotation>
     <xs:sequence>
       <xs:element name="option" minOccurs="0" maxOccurs="unbounded">
         <xs:annotation><xs:documentation>A Python option name and nonblank value, unique within this model.</xs:documentation></xs:annotation>
@@ -94,7 +104,7 @@
         <xs:annotation><xs:documentation>Output directory, distinct from other enabled model output directories.</xs:documentation></xs:annotation>
       </xs:element>
       <xs:element name="targetColumn" type="NonEmptyText">
-        <xs:annotation><xs:documentation>Target header; built-ins accept aki_label, or aki_stage where supported.</xs:documentation></xs:annotation>
+        <xs:annotation><xs:documentation>Target header; built-in models accept both aki_label and aki_stage.</xs:documentation></xs:annotation>
       </xs:element>
       <xs:element name="features" type="Features">
         <xs:annotation><xs:documentation>One or more exact, unique feature headers in declared order.</xs:documentation></xs:annotation>
@@ -111,6 +121,7 @@
     <xs:attribute name="id" type="ModelIdentifier" use="required"/>
     <xs:attribute name="type" type="RegistryToken" use="required"/>
     <xs:attribute name="run" type="xs:boolean" default="false"/>
+    <xs:attribute name="evidenceFilter" type="EvidenceFilter" default="all"/>
   </xs:complexType>
   <xs:complexType name="Models">
     <xs:annotation><xs:documentation>Ordered entries; repeated model types are allowed, and an empty collection is valid.</xs:documentation></xs:annotation>

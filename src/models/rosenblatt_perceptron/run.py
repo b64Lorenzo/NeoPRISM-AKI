@@ -2,6 +2,7 @@
 
 import json
 
+from src.models.data import EVIDENCE_FILTERS
 from src.models.rosenblatt_perceptron.execution.predict import predict_csv
 from src.models.rosenblatt_perceptron.training import fit
 
@@ -10,11 +11,13 @@ def train_command(args):
     result = fit(
         args.input,
         args.output,
+        target_column=args.target_column,
         train_fraction=args.train_fraction,
         seed=args.seed,
         epochs=args.max_epochs,
         threshold=args.threshold,
         clamped=args.clamped,
+        evidence_filter=args.evidence_filter,
     )
     print(json.dumps(result, indent=2))
     return 0
@@ -28,11 +31,17 @@ def predict_command(args):
 
 def register_parser(subparsers):
     t = subparsers.add_parser(
-        "rosenblatt-train", help="Train binary AKI perceptron and evaluate holdout"
+        "rosenblatt-train", help="Train/evaluate the Rosenblatt AKI classifier"
     )
     t.add_argument("--input", default="results/inputsModel/patients_labeled.csv")
     t.add_argument("--output", default="results/models/rosenblatt_perceptron")
     t.add_argument("--train-fraction", type=float, default=0.8)
+    t.add_argument(
+        "--target-column",
+        choices=["aki_label", "aki_stage"],
+        default="aki_label",
+        help="Target; aki_stage uses one-vs-rest Rosenblatt scores",
+    )
     t.add_argument(
         "--seed",
         type=int,
@@ -40,6 +49,12 @@ def register_parser(subparsers):
         help="Seed for the patient split only; epochs keep fixed example order",
     )
     t.add_argument("--max-epochs", type=int, default=100)
+    t.add_argument(
+        "--evidence-filter",
+        choices=tuple(EVIDENCE_FILTERS),
+        default="all",
+        help="Opt-in reviewed AKI evidence cohort filter (default: all)",
+    )
     t.add_argument(
         "--clamped",
         action="store_true",

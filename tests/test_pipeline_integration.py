@@ -112,3 +112,33 @@ column = stage
             == artifact["training"]["validation_patients"]
         )
         assert (directory / "validation/confusion_matrix.html").is_file()
+
+
+def test_xml_pipeline_runs_rosenblatt_one_vs_rest_stage_workflow(tmp_path):
+    from test_model_data import write_matrix
+
+    from src.pipeline.run import run_pipeline
+
+    matrix = tmp_path / "matrix.csv"
+    write_matrix(matrix)
+    config = tmp_path / "stage-pipeline.xml"
+    config.write_text(
+        """<pipelineConfiguration><models>
+<model id="stage" type="rosenblatt_perceptron" run="true">
+<inputMatrix>matrix.csv</inputMatrix><outputDir>stage-model</outputDir>
+<targetColumn>aki_stage</targetColumn>
+<features><column>preoperative/x</column></features>
+<split trainFraction="0.75" seed="2026"/>
+<options><option name="epochs" value="40"/></options></model>
+</models></pipelineConfiguration>""",
+        encoding="utf8",
+    )
+
+    assert run_pipeline(config) == 0
+    metrics = json.loads(
+        (tmp_path / "stage-model/validation/metrics.json").read_text(encoding="utf8")
+    )
+    assert metrics["labels"] == [0, 1, 2, 3]
+    assert metrics["roc"]["average"] == "macro_ovr"
+    assert metrics["roc"]["score_kind"] == "decision_score"
+    assert (tmp_path / "stage-model/validation/roc_curve.html").is_file()

@@ -154,8 +154,7 @@ training keys are positive integer `epochs=1000` and positive finite
 `mistake_rate`. It rejects hidden layers, activations/initializers, minibatches,
 tolerance and L2. Its scores are not class probabilities.
 
-This is **not** zero-hidden softmax/logistic regression. Rosenblatt's separate
-binary course algorithm and configuration remain unchanged.
+This is **not** zero-hidden softmax/logistic regression. The separate Rosenblatt patient workflow keeps the binary course algorithm and adds `aki_stage` through four one-vs-rest binary models; see [the Rosenblatt baseline](rosenblatt-perceptron.md).
 
 ### Logistic comparator
 

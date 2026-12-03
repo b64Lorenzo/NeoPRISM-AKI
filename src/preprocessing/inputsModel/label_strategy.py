@@ -1,9 +1,11 @@
 """Pluggable label sources: external, creatinine, external_override, consensus."""
 from __future__ import annotations
-from dataclasses import dataclass
-from pathlib import Path
+
 import csv
 import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
 from src.preprocessing.inputsModel.clinical_labels import (
     ClinicalLabelConfig,
     derive_labels,
@@ -12,16 +14,52 @@ from src.preprocessing.inputsModel.clinical_labels import (
 from src.preprocessing.inputsModel.labels import parse_label
 from src.preprocessing.operation_metadata import load_operation_windows
 
+
 @dataclass(frozen=True)
 class LabelSettings:
     source: str = 'external'  # external, creatinine, external_override, consensus
     csv_path: Path | None = None
     column: str = 'aki_label'
     kind: str = 'binary'
-    clinical: ClinicalLabelConfig = ClinicalLabelConfig()
+    clinical: ClinicalLabelConfig = field(default_factory=ClinicalLabelConfig)
 
 
 UNKNOWN = {'', 'unknown', 'undetermined', 'na', 'n/a', 'none', 'null', '?'}
+EVIDENCE_UNKNOWN = UNKNOWN | {'nan'}
+EVIDENCE_TAGS = {'scr', 'urine_output', 'either', 'both'}
+
+
+def _read_evidence(path: Path | None, patients: list[str]) -> dict[str, str]:
+    """Read reviewed, patient-level modality tags without inferring adequacy."""
+    result = {patient: 'unknown' for patient in patients}
+    if path is None or not path.is_file():
+        return result
+    with Path(path).open(newline='', encoding='utf-8-sig') as stream:
+        reader = csv.DictReader(stream)
+        headers = reader.fieldnames or []
+        if len(headers) != len(set(headers)):
+            raise ValueError('Evidence CSV requires unique headers')
+        if 'aki_evidence' not in headers:
+            return result
+        if 'patient_id' not in headers:
+            raise ValueError('Evidence CSV requires patient_id and aki_evidence')
+        seen: dict[str, str] = {}
+        for row in reader:
+            patient = (row['patient_id'] or '').strip()
+            if not patient:
+                raise ValueError('Missing patient_id in reviewed evidence CSV')
+            raw = (row['aki_evidence'] or '').strip().casefold()
+            tag = 'unknown' if raw in EVIDENCE_UNKNOWN else raw
+            if tag != 'unknown' and tag not in EVIDENCE_TAGS:
+                raise ValueError('Invalid AKI evidence tag; expected scr, urine_output, either, both, or unknown')
+            previous = seen.get(patient)
+            if previous is not None and previous != tag:
+                raise ValueError('Conflicting reviewed AKI evidence tags for one patient')
+            seen[patient] = tag
+            if patient in result:
+                result[patient] = tag
+    return result
+
 
 
 def _outcome(raw: str, kind: str) -> dict:
@@ -201,6 +239,7 @@ def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSett
 
     clinical = derive_labels(extracted_dir, patients, settings.clinical) if settings.source != 'external' else {}
     results = {}
+    evidence = _read_evidence(settings.csv_path, patients)
     for pid in patients:
         if settings.source == 'external' and operation_keyed:
             labels = external_operations.get(pid, {})
@@ -237,5 +276,5 @@ def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSett
                           'status': 'determined', 'reason': 'external_and_creatinine_agree'}
             else:
                 chosen = _unknown('missing_or_discordant_labels')
-        results[pid] = _with_binary(chosen)
+        results[pid] = {**_with_binary(chosen), 'aki_evidence': evidence[pid]}
     return results

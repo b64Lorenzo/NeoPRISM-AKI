@@ -1,6 +1,6 @@
 # Ray-backed classification baselines
 
-The MLP, hard multi-output perceptron and multinomial logistic comparator use NumPy numerical cores executed inside **real local Ray tasks** by the shared clinical training workflow. They share patient-level splitting, preprocessing, reports and saved-model inference. The separate course Rosenblatt baseline is unchanged. The MLP follows the structure of the supplied `activation_func.py`, `nnClass.py` and `nnUtils.py`, but fixes label encoding, activation/loss validation, numerical stability and multi-output gradient scaling. It does not copy their implicit split, plotting or automatic file writes.
+The MLP, hard multi-output perceptron and multinomial logistic comparator use NumPy numerical cores executed inside **real local Ray tasks** by the shared patient-level training workflow. They share splitting, preprocessing, reports and saved-model inference. The course Rosenblatt update remains binary at its numerical core; the patient workflow also supports `aki_stage` by fitting one binary Rosenblatt model per stage (one-vs-rest). The MLP follows the structure of the supplied `activation_func.py`, `nnClass.py` and `nnUtils.py`, but fixes label encoding, activation/loss validation, numerical stability and multi-output gradient scaling. It does not copy their implicit split, plotting or automatic file writes.
 
 ## Train and predict
 
@@ -28,7 +28,7 @@ uv run python -m src.cli mlp-predict --model results/models/multilayer_perceptro
 
 MLP and logistic training commands accept `--features` (ordered column names), `--train-fraction`, `--seed`, `--max-epochs`, `--learning-rate`, `--batch-size`, and `--tolerance`. The multi-output command accepts epochs/rate, not minibatch or tolerance settings. The default target is `aki_label` with `-1/+1`. Set `--target-column aki_stage` to train against preserved clinician-reviewed stages `0,1,2,3`. A blank/unknown target is excluded, never converted to stage zero. `aki_label`, `aki_stage`, label metadata, patient IDs and `postoperative/` columns cannot be features. At least two observed classes, each with two patients, are needed for a stratified holdout. Only observed classes can be learned; probability columns follow the saved model's class order.
 
-Numeric median imputation/scaling and categorical vocabularies are fitted on training patients only. Unknown categorical values have no active category; missing values have an explicit indicator. A fully missing training predictor is an error. Each seed yields a repeatable patient split and model fit; repeated episodes still require a separately designed group-aware split.
+Numeric median imputation/scaling and categorical vocabularies are fitted on training patients only. Unknown categorical values have no active category; missing values have an explicit indicator. A fully missing training predictor is an error. Each seed yields a repeatable patient split and model fit; repeated episodes still require a separately designed group-aware split. The standalone `rosenblatt-train` command also accepts `--target-column aki_stage`; its four independent binary models return raw, uncalibrated decision scores.
 
 ## Mathematics
 
@@ -86,12 +86,16 @@ For regression, construct `MultiLayerPerceptron([input_width, hidden_width, outp
 
 - `model.json`: versioned numeric model and frozen feature transform; no patient IDs.
 - `split.json`: training/validation patient IDs (**sensitive**).
-- `history.csv`, `training.html`: training loss/accuracy, not validation learning curves. The hard perceptron's loss is mistake rate.
-- `model.json` training metadata: actual Ray execution provenance and effective learning settings; no model INI or Ray startup is needed for inference.
+- `cohort_summary.json`: aggregate-only summaries for both `aki_label` and `aki_stage`, grouped by target value. It covers the full input matrix before evidence filtering and train/validation splitting; identifier-like feature names are omitted, categorical values in cells below five are suppressed, fields with over twenty categories are suppressed, and numeric statistics are suppressed when fewer than five values are observed.
+- `history.csv`, `training.html`: Ray-backed model training loss/accuracy, not validation learning curves. The hard perceptron's loss is mistake rate; Rosenblatt writes per-class epoch histories under `plots/convergence/`.
+- Ray-backed `model.json` training metadata includes actual Ray execution provenance and effective learning settings; no model INI or Ray startup is needed for inference.
 - `validation/metrics.json`, `predictions.csv`: holdout evaluation.
 - `validation/confusion_matrix.csv`, `.png`, `.html`: shared confusion matrix, rows true and columns predicted. Binary order `[-1,+1]`; stage order `[0,1,2,3]`, including absent classes.
+- `validation/roc_curve.html`: self-contained ROC graph and AUROC from continuous held-out validation scores, never hard predictions. Binary AKI reports the positive-class (`1`) AUROC. `aki_stage` reports one-vs-rest curves and macro AUROC over defined stage curves; absent validation classes are listed as undefined and omitted from the macro average.
 
-Novel-data prediction exports patient IDs, predicted labels and per-class probabilities (softmax models) or unnormalized scores (hard multi-output perceptron), **not clinical truth**, and never refits preprocessing. Reports retain undefined metrics as JSON `null`. Macro metrics average defined class metrics; balanced accuracy averages class recall. The legacy binary AKI metric names are also retained.
+Novel-data prediction exports patient IDs, predicted labels and per-class probabilities (softmax models) or unnormalized decision scores (perceptrons), **not clinical truth**, and never refits preprocessing. For multiclass Rosenblatt, inference chooses the highest one-vs-rest decision score; ties follow saved class order `[0,1,2,3]`. Perceptron scores are uncalibrated and must not be interpreted as probabilities. Reports retain undefined metrics as JSON `null`. Macro metrics average defined class metrics; balanced accuracy averages class recall. The legacy binary AKI metric names are also retained.
+
+`cohort_summary.json` contains no patient IDs or row-level records, but its simple small-cell suppression is not a formal de-identification guarantee. Review aggregate outputs under the project's data-governance policy before sharing them.
 
 `src/models/evaluation/` owns reusable metrics/reporting; all classifier families and Rosenblatt use it. To evaluate another classifier directly:
 
@@ -100,4 +104,6 @@ from src.models.evaluation import save_classification_report
 save_classification_report('results/evaluation', [0, 1, 2], [0, 2, 2], labels=[0, 1, 2, 3])
 ```
 
-Softmax outputs are model-estimated probabilities, **not validated or calibrated clinical risks**. Perceptron decision scores remain non-probabilistic. A small single holdout is only a preliminary research result; external validation and calibration analysis remain necessary. No cohort data or actual patient performance is implied by synthetic tests.
+When a score matrix has fewer columns than `labels`, supply `score_labels` in exact column order, for example `[1, 3]`. Every observed validation class must have a score column; unobserved classes may remain undefined. One-dimensional binary positive-class scores are exempt. Ambiguous or incomplete mappings are rejected before report files are written.
+
+Softmax outputs are model-estimated probabilities, **not validated or calibrated clinical risks**. Perceptron decision scores remain non-probabilistic; the one-vs-rest stage extension trains four independent models and does not calibrate or validate their score scales. A small single holdout is only a preliminary research result; external validation and calibration analysis remain necessary. No cohort data or actual patient performance is implied by synthetic tests.

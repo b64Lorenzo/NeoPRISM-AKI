@@ -65,7 +65,8 @@ Imports occur only inside enabled handlers. `csv-header` remains standalone.
 
 `models` contains zero or more ordered `model` entries. Repeating a type is
 supported; identifiers must be unique. Each entry requires `id` and `type`
-attributes, optional `run`, and these children **in order**:
+attributes, optional `run` and `evidenceFilter` (default `all`), and these
+children **in order**:
 
 1. `inputMatrix`: this model's CSV path.
 2. `outputDir`: this model's output directory.
@@ -74,6 +75,12 @@ attributes, optional `run`, and these children **in order**:
 5. `split`: required `trainFraction` and `seed` attributes.
 6. `options`: zero or more empty `option` elements with required `name` and
    `value` attributes. An empty `options` container selects model-specific defaults.
+
+`evidenceFilter` is an opt-in restriction sourced only from reviewed `aki_evidence`
+metadata in the model-input matrix. Choices are `all` (default), `scr`,
+`urine_output`, `either`, and `both`; tag matching is documented in
+[model inputs and labels](model-inputs-and-labels.md). It is applied before the
+patient split. No filter infers evidence from raw measurements or field names.
 
 IDs match `[A-Za-z_][A-Za-z0-9_.-]*`; type/option names match
 `[a-z][a-z0-9_]*`. Column names preserve case and internal whitespace; surrounding
@@ -108,9 +115,10 @@ combining its reference with any inline learning/architecture setting is an erro
 even when values agree. Edit widths, per-layer activations, initialization, learning
 and local Ray resources in the INI; XML retains data paths/features/target/split.
 Enabled model INIs are validated before any preprocessing executes; disabled
-references are not opened. All three workflows use real Ray tasks, including legacy
-inline-option runs; Rosenblatt remains the unchanged course algorithm. Prediction
-uses the saved artifact, not training INIs or Ray.
+references are not opened. All three Ray classifier workflows use real Ray tasks, including legacy
+inline-option runs. The course Rosenblatt update remains binary at its numerical core; the
+patient workflow supports `aki_stage` using one-vs-rest training. Prediction uses the saved
+artifact, not training INIs or Ray.
 
 ## Legacy inline built-in options
 
@@ -120,7 +128,7 @@ strictly positive; tolerance and L2 are nonnegative.
 
 | Type | Targets | Options and defaults |
 | --- | --- | --- |
-| `rosenblatt_perceptron` | `aki_label` only | `epochs=100`, `threshold=0`, `clamped=false` |
+| `rosenblatt_perceptron` | `aki_label`, `aki_stage` | `epochs=100`, `threshold=0`, `clamped=false`; stage uses four one-vs-rest binary models |
 | `logistic_regression` | `aki_label`, `aki_stage` | `epochs=1000`, `learning_rate=0.05`, `batch_size=32`, `tolerance=0`, `l2=0` |
 | `multilayer_perceptron` | `aki_label`, `aki_stage` | `epochs=1000`, `learning_rate=0.05`, `batch_size=32`, `tolerance=0`, `hidden_layers=(16,)`, `activation=relu` |
 | `multi_output_perceptron` | `aki_label`, `aki_stage` | `epochs=1000`, `learning_rate=0.05`; raw scores, not probabilities |
@@ -128,13 +136,18 @@ strictly positive; tolerance and L2 are nonnegative.
 `hidden_layers` uses comma-separated positive widths, for example `32,16`.
 `activation` accepts `relu`, `leaky_relu`, `sigmoid`, `tanh`, or `linear`, matching
 the standalone MLP CLI. Use the model INI for different activations per layer
-and explicit initializers. Rosenblatt follows the [course algorithm](rosenblatt-perceptron.md):
-fixed example order, homogeneous by default, and an update of `y*x/N`.
+For `aki_label`, Rosenblatt follows the [course algorithm](rosenblatt-perceptron.md):
+fixed example order, homogeneous by default, and an update of `y*x/N`. For
+`aki_stage`, the patient workflow trains four independent one-vs-rest binary
+Rosenblatt models, one for each stage. Stage predictions use the largest raw
+class score (ties follow `[0,1,2,3]`); these scores are uncalibrated, not
+probabilities. The XML `evidenceFilter` default is `all`; its reviewed-tag mapping
+and pre-split behavior are described in [model inputs and labels](model-inputs-and-labels.md).
 `clamped=true` (also `1`) appends a constant +1 input and changes the denominator
-to N+1; `false` and `0` select homogeneous mode. Its update threshold may be any
-finite number, including negative values. Convergence always requires strictly
-positive signed margins, independently of that update threshold. The split seed
-does not reshuffle epochs.
+to N+1; `false` and `0` select homogeneous mode. The update threshold may be any
+finite value, including negative values. Convergence always requires strictly
+positive signed margins independently of that threshold, and the split seed does
+not reshuffle the fixed example order.
 
 Remove old Rosenblatt `learning_rate` options: custom rates are now rejected to
 match the reference. Options not listed for a type are rejected. MLP has no `l2`

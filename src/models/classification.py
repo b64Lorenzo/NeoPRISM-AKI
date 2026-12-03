@@ -6,13 +6,20 @@ from dataclasses import asdict
 from pathlib import Path
 
 from src.models.contracts import TARGETS, is_forbidden_predictor
-from src.models.data import Transformer, read_matrix, split_rows
+from src.models.data import (
+    Transformer,
+    read_matrix,
+    select_evidence_cohort,
+    split_rows,
+)
+from src.models.evaluation.cohort_summary import summarize_cohort
 from src.models.evaluation.report import save_classification_report
 from src.models.factory import restore_model
 from src.models.rosenblatt_perceptron.core import train as train_rosenblatt
 from src.models.rosenblatt_perceptron.execution.predict import (
     predict_csv as predict_rosenblatt,
 )
+from src.models.rosenblatt_perceptron.ovr import train_one_vs_rest
 from src.models.rosenblatt_perceptron.plots.charts import save_training_plots
 from src.models.rosenblatt_perceptron.validation.report import save_report
 
@@ -196,6 +203,7 @@ def fit(
     profile=None,
     threshold=0.0,
     clamped=False,
+    evidence_filter="all",
 ):
     if model_type not in MODEL_TYPES:
         raise ValueError("Unknown model type")
@@ -206,8 +214,8 @@ def fit(
         )
     if not binary_rosenblatt and clamped:
         raise ValueError("clamped is supported only by the Rosenblatt model")
-    if binary_rosenblatt and target_column != "aki_label":
-        raise ValueError("The Rosenblatt model is binary and requires aki_label")
+    if binary_rosenblatt and target_column not in TARGETS:
+        raise ValueError("The Rosenblatt model requires a supported target")
     if not binary_rosenblatt and threshold != 0:
         raise ValueError("threshold is supported only by the Rosenblatt model")
     if binary_rosenblatt and (model_config is not None or profile is not None):
@@ -237,14 +245,17 @@ def fit(
     init_methods = values["init_methods"]
     probabilistic = model_type != "multi_output_perceptron"
     rows, features = read_matrix(matrix, target_column=target_column, features=features)
-    training, validation, excluded = split_rows(
+    cohort_summary = summarize_cohort(rows, features)
+    rows, excluded_evidence = select_evidence_cohort(rows, evidence_filter)
+    training, validation, excluded_unlabeled = split_rows(
         rows, train_fraction, seed, target_column=target_column
     )
     transformer = Transformer.fit(training, features)
     x, xv = transformer.transform(training), transformer.transform(validation)
     y = [int(row[target_column]) for row in training]
     truth = [int(row[target_column]) for row in validation]
-    if binary_rosenblatt:
+    probabilities = None
+    if binary_rosenblatt and target_column == "aki_label":
         model, stats = train_rosenblatt(
             x,
             y,
@@ -263,6 +274,46 @@ def fit(
         }
         scores = [model.score(row) for row in xv]
         predictions = [1 if score >= 0 else -1 for score in scores]
+    elif binary_rosenblatt:
+        model, class_statistics = train_one_vs_rest(
+            x,
+            y,
+            TARGETS[target_column],
+            epochs=epochs,
+            threshold=threshold,
+            clamped=clamped,
+        )
+        history = []
+        class_training = []
+        for label, class_stats in zip(model.classes, class_statistics):
+            history.append(class_stats.pop("history"))
+            class_training.append(
+                {
+                    "label": label,
+                    "epochs_run": class_stats["epochs_run"],
+                    "updates": class_stats["updates"],
+                    "converged": class_stats["converged"],
+                }
+            )
+        stats = {
+            "epochs_run": max(item["epochs_run"] for item in class_training),
+            "max_epochs": epochs,
+            "learning_rate": class_statistics[0]["learning_rate"],
+            "seed": seed,
+            "execution": "local_one_vs_rest",
+            "loss": "one_vs_rest_margin_updates",
+            "threshold": threshold,
+            "clamped": clamped,
+            "class_training": class_training,
+        }
+        artifact = {
+            "schema_version": 1,
+            "model_type": "multiclass_rosenblatt_perceptron",
+            "target_column": target_column,
+            **model.to_dict(),
+        }
+        scores = model.decision_function(xv)
+        predictions = model.predict(xv)
     else:
         from src.models.ray_backend import fit_with_ray
 
@@ -314,19 +365,44 @@ def fit(
             "seed": seed,
             "training_patients": len(training),
             "validation_patients": len(validation),
-            "excluded_unlabeled": excluded,
+            "excluded_evidence": excluded_evidence,
+            "excluded_unlabeled": excluded_unlabeled,
+            "evidence_filter": evidence_filter,
         }
     )
     artifact.update({"transformer": transformer.to_dict(), "training": stats})
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
+    (output / "cohort_summary.json").write_text(
+        json.dumps(cohort_summary, indent=2, allow_nan=False), encoding="utf8"
+    )
     ids = [row["patient_id"] for row in validation]
     if binary_rosenblatt:
-        save_training_plots(history, output / "plots/convergence")
-        metrics = save_report(output / "validation", ids, truth, predictions, scores)
+        if target_column == "aki_label":
+            save_training_plots(history, output / "plots/convergence")
+            label_names = ["No AKI", "AKI"]
+        else:
+            for label, class_history in zip(TARGETS[target_column], history):
+                save_training_plots(
+                    class_history, output / f"plots/convergence/stage_{label}"
+                )
+            label_names = [f"Stage {stage}" for stage in TARGETS[target_column]]
+        metrics = save_report(
+            output / "validation",
+            ids,
+            truth,
+            predictions,
+            scores,
+            labels=TARGETS[target_column],
+            label_names=label_names,
+            score_labels=(
+                TARGETS[target_column] if target_column == "aki_stage" else None
+            ),
+        )
     else:
+        assert probabilities is not None
         _save_history(history, output)
-        classes = model.classes_.tolist()
+        classes = sorted(set(y))
         scores = (
             (
                 probabilities[:, classes.index(1)]
@@ -335,7 +411,7 @@ def fit(
                 - probabilities[:, classes.index(-1)]
             ).tolist()
             if target_column == "aki_label"
-            else None
+            else probabilities
         )
         metrics = save_classification_report(
             output / "validation",
@@ -343,6 +419,13 @@ def fit(
             predictions,
             labels=TARGETS[target_column],
             scores=scores,
+            score_kind="probability" if probabilistic else "decision_score",
+            score_labels=classes if target_column == "aki_stage" else None,
+            label_names=(
+                ["No AKI", "AKI"]
+                if target_column == "aki_label"
+                else [f"Stage {stage}" for stage in TARGETS["aki_stage"]]
+            ),
         )
         _write_predictions(
             output / "validation/predictions.csv",
@@ -361,7 +444,9 @@ def fit(
             {
                 "training_patient_ids": [row["patient_id"] for row in training],
                 "validation_patient_ids": ids,
-                "excluded_unlabeled": excluded,
+                "excluded_evidence": excluded_evidence,
+                "excluded_unlabeled": excluded_unlabeled,
+                "evidence_filter": evidence_filter,
             },
             indent=2,
         ),
@@ -405,7 +490,10 @@ def predict_csv(artifact, input_csv, output_csv, *, expected_type=None):
     payload = json.loads(Path(artifact).read_text(encoding="utf8"))
     kind = payload.get("model_type") if isinstance(payload, dict) else None
     canonical = (
-        "rosenblatt_perceptron" if kind == "binary_rosenblatt_perceptron" else kind
+        "rosenblatt_perceptron"
+        if kind
+        in {"binary_rosenblatt_perceptron", "multiclass_rosenblatt_perceptron"}
+        else kind
     )
     if expected_type is not None and canonical != expected_type:
         raise ValueError("Artifact model type does not match the prediction command")

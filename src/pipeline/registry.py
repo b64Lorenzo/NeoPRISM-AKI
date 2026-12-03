@@ -83,7 +83,9 @@ def _validate(
 
 
 def _rosenblatt_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptions:
-    _validate(config, raw, {"epochs", "threshold", "clamped"}, {"aki_label"})
+    _validate(
+        config, raw, {"epochs", "threshold", "clamped"}, {"aki_label", "aki_stage"}
+    )
     clamped = raw.get("clamped", "false")
     if clamped not in {"true", "false", "1", "0"}:
         raise ValueError("option clamped must be true, false, 1 or 0")
@@ -219,6 +221,7 @@ def _fit_model(config: ModelConfig, options: ModelOptions) -> int:
         features=config.features,
         train_fraction=config.train_fraction,
         seed=config.seed,
+        evidence_filter=config.evidence_filter,
         **options,
     )
     return 0

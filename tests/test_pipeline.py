@@ -103,13 +103,14 @@ def model_xml(
     id="one",
     type="logistic_regression",
     run="false",
+    evidence_filter="all",
     output="outputs/one",
     input="matrix.csv",
     target="aki_label",
     features="<column>age</column>",
     options="",
 ):
-    return f'''<model id="{id}" type="{type}" run="{run}">
+    return f'''<model id="{id}" type="{type}" run="{run}" evidenceFilter="{evidence_filter}">
       <inputMatrix>{input}</inputMatrix><outputDir>{output}</outputDir>
       <targetColumn>{target}</targetColumn><features>{features}</features>
       <split trainFraction="0.8" seed="2026"/><options>{options}</options>
@@ -153,8 +154,32 @@ def test_models_own_their_paths_features_and_split(tmp_path):
     assert second.features == ("weight", "sex")
     assert second.target_column == "aki_stage"
     assert first.train_fraction == 0.8 and first.seed == 2026
+    assert first.evidence_filter == second.evidence_filter == "all"
     assert not first.run and not second.run
     assert not first.input_matrix.exists()
+
+
+def test_model_evidence_filter_is_xml_configured(tmp_path):
+    from src.pipeline.config import load_config
+
+    step = load_config(
+        write_xml(tmp_path, models_xml(model_xml(evidence_filter="urine_output")))
+    ).models[0]
+
+    assert step.config.evidence_filter == "urine_output"
+
+
+def test_pipeline_forwards_evidence_filter_to_model_fit(tmp_path, monkeypatch):
+    from src.models import classification
+    from src.pipeline.config import load_config
+
+    calls = []
+    monkeypatch.setattr(classification, "fit", lambda *args, **kwargs: calls.append(kwargs))
+    step = load_config(write_xml(tmp_path, models_xml(model_xml(evidence_filter="both")))).models[0]
+
+    step.execute()
+
+    assert calls[0]["evidence_filter"] == "both"
 
 
 @pytest.mark.parametrize(
@@ -243,8 +268,8 @@ def test_custom_registry_pairs_typed_options_and_handler(tmp_path):
     "fragment",
     [
         model_xml(type="unknown"),
+        model_xml(evidence_filter="urine"),
         model_xml(target="unsupported"),
-        model_xml(type="rosenblatt_perceptron", target="aki_stage"),
         model_xml(features=""),
         model_xml(features="<column>age</column><column>age</column>"),
         model_xml(features="<column>aki_label</column>"),
@@ -268,6 +293,19 @@ def test_invalid_model_configuration_is_rejected_even_when_disabled(tmp_path, fr
 
     with pytest.raises(ValueError):
         load_config(write_xml(tmp_path, models_xml(fragment)))
+
+
+def test_rosenblatt_pipeline_allows_aki_stage_target(tmp_path):
+    from src.pipeline.config import load_config
+
+    path = write_xml(
+        tmp_path,
+        models_xml(model_xml(type="rosenblatt_perceptron", target="aki_stage")),
+    )
+
+    model = load_config(path).models[0]
+    assert model.config.model_type == "rosenblatt_perceptron"
+    assert model.config.target_column == "aki_stage"
 
 
 @pytest.mark.parametrize(
@@ -625,6 +663,7 @@ def test_default_model_handler_forwards_exact_fit_contract(tmp_path, monkeypatch
                 "features": ("age",),
                 "train_fraction": 0.8,
                 "seed": 2026,
+                "evidence_filter": "all",
                 "epochs": 1000,
                 "learning_rate": 0.05,
                 "batch_size": 32,
