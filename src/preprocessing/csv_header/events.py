@@ -11,6 +11,7 @@ from src.preprocessing.csv_header.publication import (
 )
 from src.utils.csv_utils import csv_encoding_and_dialect, normalise
 from src.utils.patient_files import (
+    DEFAULT_GROUPING,
     group_patient_files,
     patient_family,
 )
@@ -21,7 +22,7 @@ MISSING = {'', 'na', 'n/a', 'null', 'none', 'nan'}
 def _md(value: object) -> str:
     return str(value).replace('\\', '\\\\').replace('|', '\\|').replace('\n', ' ').replace('\r', ' ')
 
-def write_event_reports(inputs, output_directory, *, grouping="conservative", exclude_directory=None):
+def write_event_reports(inputs, output_directory, *, grouping=DEFAULT_GROUPING, exclude_directory=None):
     """Generate global event values and patient-by-event counts."""
     out = Path(output_directory).resolve()
     files = discover_report_inputs(inputs, exclude_directory or out)
@@ -35,8 +36,12 @@ def write_event_reports(inputs, output_directory, *, grouping="conservative", ex
     missing_cells = 0
     patients_with_events = 0
     used_ids = set()
+    stems_by_parent = defaultdict(set)
+    if grouping != "ref":
+        for path in files:
+            stems_by_parent[path.parent].add(path.stem)
     for group in groups:
-        siblings = {p.stem for p in group}
+        siblings = stems_by_parent.get(group[0].parent)
         patient_ids = {patient_family(p, siblings, grouping=grouping)[0] for p in group}
         if len(patient_ids) != 1:
             raise ValueError(f'Inconsistent patient family: {group}')

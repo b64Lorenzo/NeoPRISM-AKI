@@ -2,6 +2,49 @@
 
 Project releases use `vX.Y.Z` tags. See [the release process](docs/release-process.md).
 
+
+## [0.7.1] — 2026-12-03
+
+### Added
+
+- Add deterministic patient filename grouping using the `ref_<patient-id>[_<file-part>].csv` convention, independently of base-file or sibling-file availability.
+- Generate individual Markdown summaries for arbitrary CSV fields selected through `--field` or `--fields`, without requiring hardcoded parameter definitions or vendor-specific naming conventions.
+- Include complete distinct-value frequency tables, occurrence counts, distinct CSV-file counts, percentage shares and field availability statistics in individual Markdown reports.
+- Support file-part numbers greater than 99 and filename families with missing initial or intermediate file parts.
+- Automatically generate safe Markdown report filenames for source fields containing special characters, long names or case-insensitive naming conflicts.
+
+### Changed
+
+- Set `ref` as the default filename grouping policy for CSV inventories, while retaining explicit `conservative` and `numbered` legacy policies.
+- Centralise the default grouping policy, supported policies and filename validation in `src/utils/patient_files.py`.
+- Assign part `0` to unsuffixed patient files and preserve leading zeros in patient identifiers.
+- Order patient file parts numerically rather than lexicographically across patient groups, header inventories and CLI-generated selected-field observation exports.
+- Extend staged report generation and report-target validation to dynamically generated Markdown summaries.
+- Update CSV inventory and logging documentation to describe the new naming convention, selected-field Markdown reports and migration requirements.
+
+### Fixed
+
+- Prevent incorrect filename-family identification when numbered file parts are supplied independently of their base file.
+- Prevent incorrect ordering of multi-digit file parts, such as `_10` appearing before `_2`.
+- Keep filename grouping consistent across header inventories and specialised patient-level event reports.
+- Preserve literal field values, duplicate source-column positions and the distinction between absent columns, present empty strings and unavailable short-row cells.
+
+### Safety and migration
+
+- The `ref` policy rejects filenames that do not conform to the specified naming convention. Patient identifiers may contain ASCII letters, digits and hyphens; explicit file-part numbers must be positive integers without leading zeros.
+- Identical filename families in different source directories remain separate. Filename-family counts do not constitute verified patient or admission counts.
+- Regenerate inventories and downstream artifacts when changing the grouping policy. Use fresh output directories to avoid mixing results from different grouping conventions.
+- Existing active XML and INI configurations are not automatically migrated. Verify that configuration schemas and parsers accept `ref` before enabling it in downstream pipeline stages.
+- Individual Markdown summaries contain unsuppressed source values and may expose sensitive clinical information. Keep all generated patient inventories outside Git and within approved storage locations.
+- Previously generated reports are retained unless explicitly replaced by a subsequent invocation.
+
+### Documentation and verification
+
+- Update [CSV inventories and logging](docs/csv-inventory-and-logging.md) to document deterministic grouping, numerical file-part ordering, arbitrary field selection, individual Markdown summaries and report-publication safeguards.
+- Validate the updated CSV inventory modules using synthetic fixtures, including filename parsing, numerical ordering, field availability, distinct-value frequencies, encoding fallback, legacy grouping compatibility and input-overwrite protection.
+- No clinical validation, verified cohort count or decision-support claim is introduced.
+
+
 ## [0.7.0] — 2026-12-03
 
 ### Added

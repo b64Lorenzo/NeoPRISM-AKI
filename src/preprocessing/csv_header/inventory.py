@@ -23,6 +23,7 @@ from src.preprocessing.csv_header.publication import (
     validate_report_targets,
 )
 from src.utils.patient_files import (
+    DEFAULT_GROUPING,
     group_patient_files,
     patient_family,
 )
@@ -187,12 +188,13 @@ def write_csv_header_descriptions(
     inventory_output: str | Path,
     summary_output: str | Path,
     *,
-    grouping: str = "conservative",
+    grouping: str = DEFAULT_GROUPING,
 ) -> dict[str, int]:
     """Generate header inventory and Markdown summary.
 
     Filename families are a convention, not a verified patient count.
-    Bare numeric suffixes are interpreted only with explicit opt-in.
+    The default ref policy uses ref_<patient-id>[_<file-part>].csv.
+    Legacy grouping policies are available explicitly.
 
     Patient data rows are never loaded.
     """
@@ -228,8 +230,9 @@ def write_csv_header_descriptions(
 
     stems_by_parent: dict[Path, set[str]] = defaultdict(set)
 
-    for path in paths:
-        stems_by_parent[path.parent].add(path.stem)
+    if grouping != "ref":
+        for path in paths:
+            stems_by_parent[path.parent].add(path.stem)
 
     # -------------------------------------------------------------
     # Read headers and identify patient families
@@ -259,7 +262,7 @@ def write_csv_header_descriptions(
 
         base, part = patient_family(
             path,
-            stems_by_parent[path.parent],
+            stems_by_parent.get(path.parent),
             grouping=grouping,
         )
 
@@ -282,13 +285,26 @@ def write_csv_header_descriptions(
             "headers": _read_header(path),
         })
 
-    files.sort(
-        key=lambda item: (
-            item["source"],
-            item["file"].casefold(),
-            item["file"],
+    if grouping == "ref":
+        files.sort(
+            key=lambda item: (
+                str(item["family_key"][0]).casefold(),
+                str(item["family_key"][0]),
+                item["family_key"][1].casefold(),
+                item["family_key"][1],
+                int(item["part"]),
+                item["source"],
+                item["file"],
+            )
         )
-    )
+    else:
+        files.sort(
+            key=lambda item: (
+                item["source"],
+                item["file"].casefold(),
+                item["file"],
+            )
+        )
 
     # -------------------------------------------------------------
     # Identify ordered schemas and header frequencies
@@ -425,12 +441,23 @@ def write_csv_header_descriptions(
         "",
         "## Patient filename families",
         "",
-        ("Conservative grouping recognizes explicit `_partN` or `_part_N` "
-         "shards only. Bare numeric suffixes remain distinct unless "
-         "the `numbered` convention was explicitly selected."),
-        "",
-        "Zero-padded suffixes such as `_01` are not "
-        "interpreted as file parts.",
+        {
+            "ref": (
+                "The `ref` policy recognizes `ref_<patient-id>[_<file-part>].csv`. "
+                "The base file is part 0; explicit parts are positive unpadded "
+                "integers. Missing parts are permitted. Families are scoped "
+                "to their directory and ordered numerically by part."
+            ),
+            "conservative": (
+                "Explicit `_partN` and `_part_N` suffixes are recognized. "
+                "Bare numeric suffixes remain distinct."
+            ),
+            "numbered": (
+                "Explicit part markers and unpadded `_1` through `_99` "
+                "suffixes with a base file or eligible numbered siblings "
+                "are recognized."
+            ),
+        }[grouping],
         "",
         "| Input(s) | Patient family | Files | CSV file names |",
         "|---|---|---:|---|",

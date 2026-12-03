@@ -8,13 +8,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from src.preprocessing.csv_header.events import write_event_reports
-from src.preprocessing.csv_header.fields import FIELD_REPORTS, write_field_reports
+from src.preprocessing.csv_header.fields import field_report_names, write_field_reports
 from src.preprocessing.csv_header.inventory import write_csv_header_descriptions
 from src.preprocessing.csv_header.publication import (
     discover_report_inputs,
     validate_report_targets,
 )
 from src.utils.logger import log
+from src.utils.patient_files import DEFAULT_GROUPING, GROUPING_POLICIES
 
 
 def register_parser(
@@ -61,13 +62,13 @@ def register_parser(
         action="extend",
         nargs="+",
         default=[],
-        help="Exact source field names. Opts into private value-level reports; may be repeated.",
+        help="Exact source field names. Generates private CSV and individual Markdown reports; may be repeated.",
     )
     parser.add_argument(
         "--grouping",
-        choices=("conservative", "numbered"),
-        default="conservative",
-        help="Default: explicit _partN shards only. Numbered requires a confirmed export convention.",
+        choices=GROUPING_POLICIES,
+        default=DEFAULT_GROUPING,
+        help="Default: ref_<patient-id>[_<file-part>].csv. Legacy conservative and numbered policies are available.",
     )
     parser.add_argument(
         "--event-reports",
@@ -81,7 +82,7 @@ def run(args: argparse.Namespace) -> int:
     raw_output = Path(args.output_dir)
     output_dir = raw_output.resolve()
     fields = tuple(getattr(args, "fields", ()) or ())
-    grouping = getattr(args, "grouping", "conservative")
+    grouping = getattr(args, "grouping", DEFAULT_GROUPING)
     legacy_events = getattr(args, "event_reports", False)
     targets = {
         "header_inventory.csv": getattr(args, "inventory_output", None)
@@ -90,7 +91,7 @@ def run(args: argparse.Namespace) -> int:
         or raw_output / "header_summary.md",
     }
     if fields:
-        targets.update({name: raw_output / name for name in FIELD_REPORTS})
+        targets.update({name: raw_output / name for name in field_report_names(fields)})
     if legacy_events:
         targets.update(
             {
@@ -119,7 +120,7 @@ def run(args: argparse.Namespace) -> int:
         )
         if fields:
             write_field_reports(
-                args.input, staged, fields, exclude_directory=output_dir
+                args.input, staged, fields, exclude_directory=output_dir, grouping=grouping
             )
         if legacy_events:
             write_event_reports(
@@ -128,9 +129,9 @@ def run(args: argparse.Namespace) -> int:
         with (staged / "header_summary.md").open("a", encoding="utf8") as summary:
             summary.write("\n## This invocation\n\n")
             summary.write(
-                "Selected-field reports read explicitly requested cells and contain private raw values.\n"
+                "Selected-field reports read explicitly requested cells and contain private raw values. Each selected field has an individual Markdown summary.\n"
                 if fields
-                else "Header-only: no selected-field reports were refreshed. Existing value reports, if any, are retained unchanged.\n"
+                else "No selected-field reports were refreshed. Existing selected-field reports, if any, are retained unchanged.\n"
             )
             if legacy_events:
                 summary.write(

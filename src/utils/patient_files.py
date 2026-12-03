@@ -11,6 +11,14 @@ _EXCLUDED = {
     ".git", ".vs", ".venv", "venv", "__pycache__",
 }
 
+DEFAULT_GROUPING = "ref"
+GROUPING_POLICIES = ("ref", "conservative", "numbered")
+
+_REF_PATTERN = re.compile(
+    r"ref_(?P<patient_id>[A-Za-z0-9-]+)"
+    r"(?:_(?P<part>[1-9][0-9]*))?"
+)
+
 _NUMBERED_PART = re.compile(r"^(.+)_([1-9][0-9]?)$")
 _EXPLICIT_PART = re.compile(r"^(.+)_part_?(0*[1-9][0-9]*)$")
 
@@ -64,13 +72,33 @@ def discover_csv_files(
     )
 
 
+def parse_ref_filename(path: str | Path) -> tuple[str, str]:
+    """Parse ref_<patient-id>[_<file-part>].csv.
+
+    IDs contain ASCII letters, digits or hyphens; their spelling is
+    preserved. The base file is part "0"; explicit parts are positive
+    ASCII integers without leading zeros. Siblings are not required.
+    """
+    path = Path(path)
+    match = _REF_PATTERN.fullmatch(path.stem)
+    if match is None or path.suffix.casefold() != ".csv":
+        raise ValueError(
+            f"Invalid patient filename: {path.name}. "
+            "Expected ref_<patient-id>[_<file-part>].csv"
+        )
+    return f"ref_{match.group('patient_id')}", match.group("part") or "0"
+
+
 def patient_family(
     path: Path,
     sibling_stems: set[str] | None = None,
     *,
-    grouping: str = "conservative",
+    grouping: str = DEFAULT_GROUPING,
 ) -> tuple[str, str]:
-    """Identify a family, recognizing explicit _partN and _part_N suffixes.
+    """Identify a filename family and part.
+
+    The default ref policy uses parse_ref_filename without sibling checks.
+    Legacy policies recognize explicit _partN and _part_N suffixes.
 
     Explicit part numbers are positive ASCII decimals. Their literal
     padding and the family stem are preserved; siblings are not required.
@@ -84,6 +112,9 @@ def patient_family(
     Siblings must come from the same directory.
     """
     _validate_grouping(grouping)
+    path = Path(path)
+    if grouping == "ref":
+        return parse_ref_filename(path)
     stem = path.stem
     explicit_bases = _explicit_family_bases(sibling_stems or set())
 
@@ -135,41 +166,49 @@ def _explicit_family_bases(stems: set[str]) -> set[str]:
 
 
 def _validate_grouping(grouping: str) -> None:
-    if grouping not in ("conservative", "numbered"):
-        raise ValueError("grouping must be 'conservative' or 'numbered'")
+    if grouping not in GROUPING_POLICIES:
+        raise ValueError(f"grouping must be one of {GROUPING_POLICIES}")
 
 
 def group_patient_files(
     files: Iterable[Path],
     *,
-    grouping: str = "conservative",
+    grouping: str = DEFAULT_GROUPING,
 ) -> list[tuple[Path, ...]]:
-    """Group files into patient families within each directory."""
+    """Group files within each directory; ref parts are ordered numerically.
+
+    Missing base and intermediate parts are permitted.
+    """
     _validate_grouping(grouping)
     paths = sorted(
-        (Path(path).resolve() for path in files),
+        {Path(path).resolve() for path in files},
         key=lambda path: (str(path).casefold(), str(path)),
     )
 
     stems_by_parent: dict[Path, set[str]] = {}
 
-    for path in paths:
-        stems_by_parent.setdefault(
-            path.parent, set()
-        ).add(path.stem)
+    if grouping != "ref":
+        for path in paths:
+            stems_by_parent.setdefault(
+                path.parent, set()
+            ).add(path.stem)
 
     grouped: dict[tuple[Path, str], list[Path]] = {}
 
     for path in paths:
         family, _ = patient_family(
             path,
-            stems_by_parent[path.parent],
+            stems_by_parent.get(path.parent),
             grouping=grouping,
         )
 
         grouped.setdefault(
             (path.parent, family), []
         ).append(path)
+
+    if grouping == "ref":
+        for members in grouped.values():
+            members.sort(key=lambda path: int(parse_ref_filename(path)[1]))
 
     return [
         tuple(members)
