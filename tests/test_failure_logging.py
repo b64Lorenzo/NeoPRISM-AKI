@@ -167,16 +167,20 @@ timed = true
     records = [
         _read_record(line) for line in log_path.read_text(encoding="utf8").splitlines()
     ]
-    assert len(records) == 1
-    assert records[0]["command"] == "parameters-extraction"
-    assert records[0]["exception_type"] == "ValueError"
-    assert set(records[0]) == {
+    assert len(records) == 2
+    assert records[0]["event"] == "command_started"
+    assert records[1]["event"] == "command_failed"
+    assert records[1]["command"] == "parameters-extraction"
+    assert records[1]["exception_type"] == "ValueError"
+    assert records[0]["run"] == records[1]["run"]
+    assert set(records[1]) == {
         "timestamp",
         "level",
         "component",
         "event",
         "command",
         "exception_type",
+        "run",
     }
     assert "synthetic patient" not in log_path.read_text(encoding="utf8")
 

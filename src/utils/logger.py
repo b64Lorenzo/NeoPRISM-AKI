@@ -1,10 +1,26 @@
-"""Console logging and a privacy-conscious persistent failure log."""
+"""Console output and append-only, allowlisted pipeline lifecycle records."""
 
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 LOG_FILE = Path(__file__).resolve().parents[2] / "logs" / "pipeline.log"
+_RUN_ID: ContextVar[str | None] = ContextVar("pipeline_run_id", default=None)
+
+
+@contextmanager
+def run_context() -> Iterator[None]:
+    """Share one invocation ID without retaining state between CLI calls."""
+    token = _RUN_ID.set(_RUN_ID.get() or uuid4().hex)
+    try:
+        yield
+    finally:
+        _RUN_ID.reset(token)
+
 
 # Keep CLI names in sync with the subcommands registered in src.cli.
 _CLI_COMMANDS = frozenset(
@@ -79,6 +95,101 @@ def log(level: str, component: str, message: str) -> None:
     print(f"{_timestamp()}|{level}|{component}|{message}")
 
 
+def _valid_problem(fields: dict[str, str | int]) -> bool:
+    code = fields.get("exit_code")
+    name = fields.get("exception_type")
+    return (fields.keys() == {"exit_code"} and type(code) is int and code != 0) or (
+        fields.keys() == {"exception_type"}
+        and type(name) is str
+        and name.isidentifier()
+        and len(name) <= 64
+    )
+
+
+def _valid_lifecycle(
+    level: str, component: str, event: str, fields: dict[str, str | int]
+) -> bool:
+    if not all(type(value) is str for value in (level, component, event)):
+        return False
+    if component == "cli":
+        command = fields.get("command")
+        if type(command) is not str or command not in _CLI_COMMANDS:
+            return False
+        if (level, event) in {
+            ("INFO", "command_started"),
+            ("INFO", "command_completed"),
+            ("WARN", "command_interrupted"),
+        }:
+            return fields.keys() == {"command"}
+        return (
+            level == "ERROR"
+            and event == "command_failed"
+            and _valid_problem(
+                {key: value for key, value in fields.items() if key != "command"}
+            )
+        )
+    if component != "pipeline":
+        return False
+    if level == "INFO" and event in {"pipeline_started", "pipeline_completed"}:
+        return not fields
+    if level == "ERROR" and event == "pipeline_failed":
+        return _valid_problem(fields)
+    stage = fields.get("stage")
+    if type(stage) is not str or stage not in {
+        "csv_header",
+        "extraction",
+        "plotting",
+        "inputs_model",
+        "model",
+    }:
+        return False
+    if "index" in fields and (
+        stage != "model" or type(fields["index"]) is not int or fields["index"] < 1
+    ):
+        return False
+    details = {
+        key: value for key, value in fields.items() if key not in {"stage", "index"}
+    }
+    if level == "INFO" and event in {
+        "stage_started",
+        "stage_completed",
+        "stage_skipped",
+    }:
+        return not details
+    return level == "ERROR" and event == "stage_failed" and _valid_problem(details)
+
+
+def log_event(level: str, component: str, event: str, **fields: str | int) -> None:
+    """Persist only declared structural events, never arbitrary console text."""
+    if not _valid_lifecycle(level, component, event, fields):
+        print("Persistent pipeline log rejected invalid metadata", file=sys.stderr)
+        return
+    _write_record(level, component, event, fields)
+
+
+def _write_record(
+    level: str, component: str, event: str, fields: dict[str, str | int]
+) -> None:
+    fields = dict(fields)
+    run_id = _RUN_ID.get()
+    if run_id is not None:
+        fields["run"] = run_id
+    details = " ".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    line = f"{_timestamp()}|{level}|{component}|{event} {details}".rstrip()
+    if level != "ERROR":
+        print(line)
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with LOG_FILE.open("a", encoding="utf-8") as stream:
+            stream.write(line + "\n")
+    except OSError as error:
+        kind = "error" if level == "ERROR" else "pipeline"
+        print(
+            f"Could not write persistent {kind} log ({type(error).__name__})",
+            file=sys.stderr,
+        )
+
+
 def log_failure(component: str, event: str, **fields: str | int) -> None:
     """Append readable, timestamped diagnostics without clinical values."""
     if not isinstance(component, str) or not isinstance(event, str):
@@ -88,15 +199,4 @@ def log_failure(component: str, event: str, **fields: str | int) -> None:
         print("Persistent failure log rejected invalid metadata", file=sys.stderr)
         return
 
-    details = " ".join(f"{key}={value}" for key, value in sorted(fields.items()))
-    line = f"{_timestamp()}|ERROR|{component}|{event} {details}"
-    try:
-        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with LOG_FILE.open("a", encoding="utf-8") as stream:
-            stream.write(line + "\n")
-    except OSError as error:
-        print(
-            f"Could not write persistent error log to {LOG_FILE} "
-            f"({type(error).__name__})",
-            file=sys.stderr,
-        )
+    _write_record("ERROR", component, event, fields)
