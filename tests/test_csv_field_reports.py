@@ -152,3 +152,62 @@ def test_report_hardlink_cannot_overwrite_an_input(tmp_path):
         write_field_reports([source], output, ["chosen"])
     assert source.read_bytes() == before
     assert not (output / "field_observations.csv").exists()
+
+
+def test_header_only_cli_never_runs_event_row_inventory(tmp_path, monkeypatch):
+    import src.preprocessing.csv_header.run as header_command
+    from src.cli import main
+    from src.utils import logger
+
+    monkeypatch.setattr(logger, "LOG_FILE", tmp_path / "pipeline.log")
+    source = tmp_path / "source.csv"
+    source.write_text('epic.EVENTS.EVENT\n"unread malformed row\n', encoding="utf8")
+
+    def no_row_scan(*args, **kwargs):
+        raise AssertionError("Header-only inspection must not scan clinical rows")
+
+    monkeypatch.setattr(
+        header_command, "write_event_reports", no_row_scan, raising=False
+    )
+    output = tmp_path / "headers"
+    assert (
+        main(["csv-header", "--input", str(source), "--output-dir", str(output)]) == 0
+    )
+    assert (output / "header_inventory.csv").is_file()
+    assert not (output / "event_values.csv").exists()
+    assert not (output / "field_observations.csv").exists()
+
+
+def test_cli_extracts_only_explicitly_chosen_fields(tmp_path, monkeypatch):
+    from src.cli import main
+    from src.utils import logger
+
+    monkeypatch.setattr(logger, "LOG_FILE", tmp_path / "pipeline.log")
+    source = tmp_path / "source.csv"
+    write_csv(
+        source,
+        ["epic.EVENTS.EVENT", "unselected"],
+        [["admission start", "synthetic-private-value"]],
+    )
+    output = tmp_path / "reports"
+    assert (
+        main(
+            [
+                "csv-header",
+                "--input",
+                str(source),
+                "--output-dir",
+                str(output),
+                "--field",
+                "epic.EVENTS.EVENT",
+            ]
+        )
+        == 0
+    )
+    assert read_csv(output / "field_values.csv")[0]["value"] == "admission start"
+    assert "synthetic-private-value" not in "".join(
+        path.read_text(encoding="utf8") for path in output.glob("*.csv")
+    )
+    assert "admission start" not in (tmp_path / "pipeline.log").read_text(
+        encoding="utf8"
+    )

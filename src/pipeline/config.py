@@ -43,10 +43,20 @@ class InputsModelConfig:
 
 
 @dataclass(frozen=True)
+class CsvHeaderConfig:
+    output_dir: Path
+    inputs: tuple[Path, ...]
+    fields: tuple[str, ...] = ()
+    grouping: str = "conservative"
+    run: bool = False
+
+
+@dataclass(frozen=True)
 class PreprocessingConfig:
     extraction: ExtractionConfig | None = None
     plotting: PlottingConfig | None = None
     inputs_model: InputsModelConfig | None = None
+    csv_header: CsvHeaderConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -132,14 +142,14 @@ def _children(
     return children
 
 
-def _text(element: ET.Element) -> str:
+def _text(element: ET.Element, *, literal: bool = False) -> str:
     _attributes(element)
     if len(element):
         raise ValueError(f"<{element.tag}> must contain text only")
-    value = (element.text or "").strip()
-    if not value:
+    value = element.text or ""
+    if not value.strip():
         raise ValueError(f"<{element.tag}> must not be empty")
-    return value
+    return value if literal else value.strip()
 
 
 def _boolean(element: ET.Element, name: str, default: str = "false") -> bool:
@@ -189,10 +199,32 @@ def parse_number(
 
 def _preprocessing(element: ET.Element, base: Path) -> PreprocessingConfig:
     _attributes(element)
-    children = _children(element, ("extraction", "plotting", "inputsModel"))
+    children = _children(
+        element, ("csvHeader", "extraction", "plotting", "inputsModel")
+    )
     extraction = None
     plotting = None
     inputs_model = None
+    csv_header = None
+    if children["csvHeader"]:
+        node = children["csvHeader"][0]
+        _attributes(node, ("outputDir",), ("run", "grouping"))
+        entries = _children(node, ("input", "field"), ("input", "field"))
+        if not entries["input"]:
+            raise ValueError("<csvHeader> requires at least one <input>")
+        grouping = _attribute(node, "grouping", "conservative")
+        if grouping not in {"conservative", "numbered"}:
+            raise ValueError("csvHeader grouping must be conservative or numbered")
+        fields = tuple(_text(item, literal=True) for item in entries["field"])
+        if len(set(fields)) != len(fields):
+            raise ValueError("csvHeader has duplicate field selections")
+        csv_header = CsvHeaderConfig(
+            output_dir=_path(_attribute(node, "outputDir"), base),
+            inputs=tuple(_path(_text(item), base) for item in entries["input"]),
+            fields=fields,
+            grouping=grouping,
+            run=_boolean(node, "run"),
+        )
     if children["extraction"]:
         node = children["extraction"][0]
         _attributes(node, ("config", "outputDir"), ("run",))
@@ -221,7 +253,7 @@ def _preprocessing(element: ET.Element, base: Path) -> PreprocessingConfig:
             unlabeled=_boolean(node, "unlabeled"),
             run=_boolean(node, "run"),
         )
-    return PreprocessingConfig(extraction, plotting, inputs_model)
+    return PreprocessingConfig(extraction, plotting, inputs_model, csv_header)
 
 
 def _model(element: ET.Element, base: Path) -> tuple[ModelConfig, dict[str, str]]:

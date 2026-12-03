@@ -6,6 +6,13 @@
        existing meaning. Edit the referenced example INIs before enabling.
        Replace feature_1/feature_2 with exact headers in each model's matrix. -->
   <preprocessing>
+    <!-- Omit field entries for header-only inspection. Explicit fields opt into
+         private, unsuppressed value reports. Bare numeric suffixes are distinct. -->
+    <csvHeader run="false" outputDir="../results/csv_header" grouping="conservative">
+      <input>../data/example.csv</input>
+      <field>epic.EVENTS.EVENT</field>
+      <field>epic.INGREEP.AN_PROC_NAME</field>
+    </csvHeader>
     <extraction run="false" config="parameters.example.ini" outputDir="../results/parameters">
       <input>../data/example.csv</input>
     </extraction>

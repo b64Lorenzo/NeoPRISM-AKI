@@ -32,6 +32,34 @@
     </xs:restriction>
   </xs:simpleType>
 
+  <xs:simpleType name="FilenameGrouping">
+    <xs:annotation><xs:documentation>Conservative explicit _partN shards, or an explicitly confirmed bare-number export convention.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="conservative"/>
+      <xs:enumeration value="numbered"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="ExactSourceField">
+    <xs:annotation><xs:documentation>Literal source header; leading and trailing whitespace is significant. Must contain a non-whitespace character.</xs:documentation></xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:pattern value=".*\S.*"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="CsvHeader">
+    <xs:annotation><xs:documentation>Independent header inventory. Only explicit field selections opt into reading rows and private value-level reports.</xs:documentation></xs:annotation>
+    <xs:sequence>
+      <xs:element name="input" type="NonEmptyText" maxOccurs="unbounded">
+        <xs:annotation><xs:documentation>Input CSV or directory, relative to this XML file.</xs:documentation></xs:annotation>
+      </xs:element>
+      <xs:element name="field" type="ExactSourceField" minOccurs="0" maxOccurs="unbounded">
+        <xs:annotation><xs:documentation>Exact source header, independent of vendor or clinical phase; writes all literal selected observations and value counts.</xs:documentation></xs:annotation>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="outputDir" type="NonEmptyText" use="required"/>
+    <xs:attribute name="run" type="xs:boolean" default="false"/>
+    <xs:attribute name="grouping" type="FilenameGrouping" default="conservative"/>
+  </xs:complexType>
   <xs:complexType name="Extraction">
     <xs:annotation><xs:documentation>Parameter extraction; XML explicitly owns input and output paths.</xs:documentation></xs:annotation>
     <xs:sequence>
@@ -55,8 +83,12 @@
     <xs:attribute name="unlabeled" type="xs:boolean" default="false"/>
   </xs:complexType>
   <xs:complexType name="Preprocessing">
-    <xs:annotation><xs:documentation>Optional stages in execution order: extraction, plotting, then matrix building.</xs:documentation></xs:annotation>
+    <xs:annotation><xs:documentation>Optional stages in execution order: CSV inventory, extraction, plotting, then matrix building.</xs:documentation></xs:annotation>
     <xs:sequence>
+      <xs:element name="csvHeader" type="CsvHeader" minOccurs="0">
+        <xs:annotation><xs:documentation>Opt-in header and selected-field inventory, independent of extraction and model stages.</xs:documentation></xs:annotation>
+        <xs:unique name="UniqueInventoryFields"><xs:selector xpath="field"/><xs:field xpath="."/></xs:unique>
+      </xs:element>
       <xs:element name="extraction" type="Extraction" minOccurs="0">
         <xs:annotation><xs:documentation>Extract configured parameters using the existing parameter INI.</xs:documentation></xs:annotation>
       </xs:element>

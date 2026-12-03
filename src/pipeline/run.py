@@ -37,6 +37,26 @@ def _execute_stage(
 
 
 def _run_preprocessing(config: PreprocessingConfig) -> int:
+    if config.csv_header is not None:
+        header = config.csv_header
+        if header.run:
+            from src.preprocessing.csv_header.run import run as inventory
+
+            result = _execute_stage(
+                "csv_header",
+                lambda: inventory(
+                    argparse.Namespace(
+                        input=list(header.inputs),
+                        output_dir=header.output_dir,
+                        fields=header.fields,
+                        grouping=header.grouping,
+                    )
+                ),
+            )
+            if result:
+                return result
+        else:
+            log_event("INFO", "pipeline", "stage_skipped", stage="csv_header")
     if config.extraction is not None and config.extraction.run:
         from src.preprocessing.parameters.run import run as extract
 

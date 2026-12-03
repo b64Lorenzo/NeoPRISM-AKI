@@ -47,9 +47,9 @@ flowchart TD
   G --> I[Optional study plots]
 ```
 
-### Failure logs
+### Run and failure logs
 
-CLI records continue to print to the terminal. Caught failures are also appended as readable text to `<repository-root>/logs/pipeline.log`, which is ignored by Git and created on the first failure. Each new line starts with a UTC timestamp in the Solar Twin style, followed by the level, component, event and plain `key=value` details:
+`<repository-root>/logs/pipeline.log` is ignored by Git and opened in append mode at command startup, before XML loading. It records run/stage starts, completions, failures and interruptions with one invocation ID, not only errors. Each new line starts with a UTC timestamp in the Solar Twin style, followed by the level, component, event and plain `key=value` details. See [CSV inventories and logging](csv-inventory-and-logging.md) for scope and examples.
 
 ```text
 YYYY-MM-DDTHH:MM:SSZ|ERROR|cli|command_failed command=pipeline exception_type=ValueError

@@ -5,7 +5,7 @@ plotting, or model-input INIs. Existing preprocessing commands keep their interf
 Classifier architecture/training/Ray settings live in [model INIs](model-configuration.md).
 The distributed `config/pipeline.xml` and `config/pipeline.example.xml` are safe,
 disabled starters: loading or running either reads no domain files and creates no
-output directories.
+preprocessing/model output directories. Run logging still starts before configuration loading.
 
 ## Using a configuration
 
@@ -31,7 +31,8 @@ flags. XML booleans accept `true`, `false`, `1`, and `0`; omission means false.
 
 ```mermaid
 flowchart LR
-    XML[Validate XML and enabled model INIs] --> E[Optional extraction]
+    XML[Validate XML and enabled model INIs] --> H[Optional CSV inventory]
+    H --> E[Optional extraction]
     E --> P[Optional plotting]
     P --> I[Optional inputsModel]
     I --> M[Enabled models in XML order]
@@ -54,6 +55,7 @@ Within `preprocessing`, optional singleton stages must be declared in this order
 
 | Element | Required settings | Optional settings |
 | --- | --- | --- |
+| `csvHeader` | `outputDir`; one or more `input` text children | `run`, `grouping`; exact `field` text children opt into row/value reports |
 | `extraction` | `config`, `outputDir` attributes; one or more `input` text children | `run` |
 | `plotting` | `config` attribute | `run` |
 | `inputsModel` | `config` attribute | `run`, `unlabeled` |
@@ -61,7 +63,7 @@ Within `preprocessing`, optional singleton stages must be declared in this order
 The runner wraps existing `src.preprocessing.parameters.run.run`,
 `src.preprocessing.plotting.run.run`, and
 `src.preprocessing.inputsModel.run.run` with explicit argument namespaces.
-Imports occur only inside enabled handlers. `csv-header` remains standalone.
+Imports occur only inside enabled handlers. `csv-header` also remains available as a standalone command; its optional `csvHeader` stage runs first and has independent inputs/output. See [header and selected-field inventories](csv-inventory-and-logging.md) for exact matching, private output files and conservative grouping.
 
 `models` contains zero or more ordered `model` entries. Repeating a type is
 supported; identifiers must be unique. Each entry requires `id` and `type`
