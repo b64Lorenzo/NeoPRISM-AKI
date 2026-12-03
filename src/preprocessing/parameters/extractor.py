@@ -19,6 +19,13 @@ from src.preprocessing.parameters.config import (
     load_config,
 )
 from src.preprocessing.parameters.timeline import Timeline, build_timeline
+from src.preprocessing.parameters.view_ownership import (
+    assert_generated_path as _assert_generated_path,
+)
+from src.preprocessing.parameters.view_ownership import (
+    prepare_view_outputs,
+    reconcile_view_outputs,
+)
 from src.utils.csv_utils import PatientCsvReader
 from src.utils.patient_files import (
     discover_csv_files,
@@ -266,6 +273,9 @@ def _write_csv(
     path: Path,
     rows: list[dict[str, str]],
 ) -> None:
+    if path.is_symlink():
+        raise ValueError("Output file cannot be a symbolic link")
+
     path.parent.mkdir(
         parents=True,
         exist_ok=True,
@@ -289,6 +299,9 @@ def _write_table(
     fields: list[str],
     rows: list[dict],
 ) -> None:
+    if path.is_symlink():
+        raise ValueError("Output file cannot be a symbolic link")
+
     path.parent.mkdir(
         parents=True,
         exist_ok=True,
@@ -313,31 +326,50 @@ def _elapsed_minutes(timestamp: float | None, origin: float | None) -> str:
     return format((timestamp - origin) / 60.0, ".12g")
 
 
-def _write_views(
+def _view_roots(
     output: Path,
     patient_results: list[tuple[str, tuple[Path, ...], dict, Timeline, list[dict]]],
     config: ExtractionConfig,
-) -> None:
-    """Write filtered analysis views while retaining canonical source files."""
-    view_roots: list[tuple[int | None, Path]]
+) -> list[tuple[int | None, Path]]:
+    views_root = output / "views"
+    operation_root = views_root / "operations"
+    current_operation_ids = (
+        {
+            operation.operation_id
+            for _, _, _, timeline, _ in patient_results
+            for operation in timeline.operations
+        }
+        if config.operation_mode == "independent"
+        else set()
+    )
     if config.operation_mode == "independent":
-        view_ids = sorted(
-            {
-                operation.operation_id
-                for _, _, _, timeline, _ in patient_results
-                for operation in timeline.operations
-            }
-        )
-        view_roots = [
-            (operation_id, output / "views" / "operations" / f"operation_{operation_id:03d}")
-            for operation_id in view_ids
+        return [
+            (operation_id, operation_root / f"operation_{operation_id:03d}")
+            for operation_id in sorted(current_operation_ids)
         ]
-    else:
-        view_roots = [(None, output / "views" / "combined")]
+    return [(None, views_root / "combined")]
 
+
+def _view_output_files(view_roots, patient_results) -> set[Path]:
+    files = set()
     for selected_id, view_root in view_roots:
+        files.update({view_root / "summary.csv", view_root / "operations.csv"})
+        for patient_id, _, _, timeline, _ in patient_results:
+            if selected_id is None or any(
+                operation.operation_id == selected_id for operation in timeline.operations
+            ):
+                files.update(view_root / phase / f"{patient_id}.csv" for phase in EXTRACTION_SCOPES)
+    return files
+
+
+def _write_views(output, patient_results, config, view_roots) -> None:
+    """Write preflighted analysis views while retaining canonical source files."""
+    for selected_id, view_root in view_roots:
+        _assert_generated_path(output, view_root)
         for phase in EXTRACTION_SCOPES:
-            (view_root / phase).mkdir(parents=True, exist_ok=True)
+            phase_root = view_root / phase
+            _assert_generated_path(output, phase_root)
+            phase_root.mkdir(parents=True, exist_ok=True)
         summary_rows = []
         operations_rows = []
 
@@ -416,7 +448,9 @@ def _write_views(
                 else:
                     selected_rows = [row for row in rows if row.get("operation_id")]
                 view_rows[phase] = selected_rows
-                _write_csv(view_root / phase / f"{patient_id}.csv", selected_rows)
+                output_path = view_root / phase / f"{patient_id}.csv"
+                _assert_generated_path(output, output_path)
+                _write_csv(output_path, selected_rows)
 
             operations = [selected] if selected is not None else list(timeline.operations)
             for operation in operations:
@@ -458,8 +492,10 @@ def _write_views(
                 }
             )
 
+        summary_path = view_root / "summary.csv"
+        _assert_generated_path(output, summary_path)
         _write_table(
-            view_root / "summary.csv",
+            summary_path,
             [
                 "patient_id", "time_origin_kind", "admission_status", "operation_count",
                 "original_operation_count", "selected_operation_id", "operation_mode",
@@ -469,8 +505,10 @@ def _write_views(
             ],
             summary_rows,
         )
+        operations_path = view_root / "operations.csv"
+        _assert_generated_path(output, operations_path)
         _write_table(
-            view_root / "operations.csv",
+            operations_path,
             [
                 "patient_id", "operation_id", "operation_start_minutes",
                 "operation_end_minutes", "postoperative_end_minutes", "complete",
@@ -712,6 +750,10 @@ def extract_parameters(
         extracted, timeline, manifest = extract_patient(paths, config)
         patient_results.append((patient_id, paths, extracted, timeline, manifest))
 
+    view_roots = _view_roots(output, patient_results, config)
+    view_files = _view_output_files(view_roots, patient_results)
+    owned_view_files = prepare_view_outputs(output, view_files)
+
     output.mkdir(parents=True, exist_ok=True)
     for phase in EXTRACTION_SCOPES:
         (output / phase).mkdir(parents=True, exist_ok=True)
@@ -867,7 +909,8 @@ def extract_parameters(
         manifest_rows,
     )
 
-    _write_views(output, patient_results, config)
+    _write_views(output, patient_results, config, view_roots)
+    reconcile_view_outputs(output, view_files, owned_view_files)
 
     return {
         "files": len(files),

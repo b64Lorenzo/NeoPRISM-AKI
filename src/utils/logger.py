@@ -1,6 +1,5 @@
 """Console logging and a privacy-conscious persistent failure log."""
 
-import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,7 +50,10 @@ def _valid_failure_metadata(
         if type(role) is not str or role not in {"admission_start", "admission_end"}:
             return False
         scope = fields.get("scope")
-        if type(scope) is not str or scope not in {"within_document", "across_documents"}:
+        if type(scope) is not str or scope not in {
+            "within_document",
+            "across_documents",
+        }:
             return False
         document_index = fields.get("document_index")
         distinct_count = fields.get("distinct_timestamp_count")
@@ -62,17 +64,23 @@ def _valid_failure_metadata(
         previous_count = fields.get("previously_known_count")
         if scope == "within_document":
             return "previously_known_count" not in fields and distinct_count > 1
-        return type(previous_count) is int and previous_count >= 1 and distinct_count == 1
+        return (
+            type(previous_count) is int and previous_count >= 1 and distinct_count == 1
+        )
 
     return False
 
 
+def _timestamp() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def log(level: str, component: str, message: str) -> None:
-    print(f"{datetime.now(UTC).isoformat()}|{level}|{component}|{message}")
+    print(f"{_timestamp()}|{level}|{component}|{message}")
 
 
 def log_failure(component: str, event: str, **fields: str | int) -> None:
-    """Append event-specific allowlisted diagnostics without clinical values."""
+    """Append readable, timestamped diagnostics without clinical values."""
     if not isinstance(component, str) or not isinstance(event, str):
         print("Persistent failure log rejected invalid metadata", file=sys.stderr)
         return
@@ -80,14 +88,8 @@ def log_failure(component: str, event: str, **fields: str | int) -> None:
         print("Persistent failure log rejected invalid metadata", file=sys.stderr)
         return
 
-    record = {
-        "timestamp": datetime.now(UTC).isoformat(),
-        "level": "ERROR",
-        "component": component,
-        "event": event,
-        **fields,
-    }
-    line = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    details = " ".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    line = f"{_timestamp()}|ERROR|{component}|{event} {details}"
     try:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         with LOG_FILE.open("a", encoding="utf-8") as stream:
