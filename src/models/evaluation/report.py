@@ -5,25 +5,51 @@ import json
 from pathlib import Path
 
 from .metrics import classification_metrics, evaluate_binary
+from .roc import compute_roc, write_roc_html
 
 
 def save_classification_report(
-    path, y_true, y_pred, *, labels, scores=None, label_names=None
+    path,
+    y_true,
+    y_pred,
+    *,
+    labels,
+    scores=None,
+    label_names=None,
+    score_kind="decision_score",
+    score_labels=None,
 ):
+    y_true = list(y_true)
     labels = list(labels)
-    report = (
-        evaluate_binary(y_true, y_pred, scores)
-        if labels == [-1, 1]
-        else classification_metrics(y_true, y_pred, labels=labels)
-    )
     names = list(label_names) if label_names is not None else [str(v) for v in labels]
     if len(names) != len(labels):
         raise ValueError("Label names must match label order")
+    roc = (
+        compute_roc(
+            y_true,
+            scores,
+            labels=labels,
+            score_kind=score_kind,
+            score_labels=score_labels,
+        )
+        if scores is not None
+        else None
+    )
+    report = (
+        evaluate_binary(y_true, y_pred)
+        if labels == [-1, 1]
+        else classification_metrics(y_true, y_pred, labels=labels)
+    )
+    if roc is not None:
+        report["roc"] = roc
+        report["roc_auc"] = roc["macro_auc"]
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
     (path / "metrics.json").write_text(
         json.dumps(report, indent=2, allow_nan=False), encoding="utf8"
     )
+    if roc is not None:
+        write_roc_html(path / "roc_curve.html", roc, labels=labels, label_names=names)
     with (path / "confusion_matrix.csv").open(
         "w", newline="", encoding="utf8"
     ) as stream:
