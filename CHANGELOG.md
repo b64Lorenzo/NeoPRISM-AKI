@@ -2,6 +2,32 @@
 
 Project releases use `vX.Y.Z` tags. See [the release process](docs/release-process.md).
 
+## [0.7.0] — 2026-12-03
+
+### Added
+
+- Append privacy-allowlisted UTC command and pipeline lifecycle records from startup, before configuration loading, through stage progress, success, failure and interruption; correlate records with an invocation ID while preserving existing log history.
+- Add an optional, disabled-by-default `csvHeader` XML stage before extraction, reusing the standalone CSV inspection command with independent inputs/output and exact field selections.
+- Export selected-field coverage summaries, complete distinct values/frequencies and full positional observations with source provenance. Field selection explicitly opts into reading rows; reports preserve literal strings and duplicate source-column positions.
+
+### Changed
+
+- Default filename grouping is conservative: bare numeric suffixes such as `ref_13` and `ref_14` remain distinct even when a base file exists. Explicit `_partN`/`_part_N` markers identify shards; externally confirmed legacy numbered exports require `grouping="numbered"` or INI `file_grouping = numbered`.
+- Header-only inspection no longer automatically scans event rows. Use explicit `--field` selections, or `--event-reports` for the legacy event reports. Filename-family totals are not verified patient denominators; regenerate and reconcile previous provisional counts when changing grouping policy.
+
+### Fixed
+
+- Refuse explicitly supplied inputs inside the report output subtree before discovery can hide them and allow an input to be overwritten. Preflight report/input hardlinks and symlinked targets, and stage generation before publication.
+- Preserve leading/trailing whitespace in exact XML field names, including schema identity constraints, instead of selecting a different normalized column.
+- Record command failure and return an error status for INI parser errors, including duplicate sections/options, rather than leaving only a startup record.
+- Detect non-UTF-8 values late in selected input files before CP1252 fallback, and distinguish absent columns, present empty values and unavailable short-row cells.
+
+### Safety and migration
+
+- Review the naming convention before opting into legacy grouping, and use a fresh extraction output directory when changing the policy. Existing active XML/INI settings are not automatically rewritten or enabled.
+- Selected-value inventories are private, unsuppressed raw-data products; they are not de-identified cohort summaries. Keep them out of Git and do not open untrusted formula-looking values in execution-enabled spreadsheets.
+- Verification uses synthetic fixtures only. No clinical validation or cohort count is claimed. See [CSV inventories and logging](docs/csv-inventory-and-logging.md) for the controls and single-writer publication assumptions.
+
 ## [0.6.0] — 2026-12-03
 
 ### Added
