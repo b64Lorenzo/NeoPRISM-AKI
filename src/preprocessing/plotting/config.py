@@ -21,6 +21,8 @@ PLOT_TYPES = (
 
 
 def items(value: str) -> tuple[str, ...]:
+    """Split a comma-separated selection into stripped, nonempty tokens in input order.
+    """
     return tuple(
         item.strip()
         for item in value.split(",")
@@ -30,6 +32,8 @@ def items(value: str) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Selection:
+    """Phase, parameter, class, family, patient and set-operation plot filters."""
+
     phases: tuple[str, ...]
     parameter_ids: tuple[str, ...]
     class_names: tuple[str, ...]
@@ -40,6 +44,8 @@ class Selection:
 
 @dataclass(frozen=True)
 class PlotConfig:
+    """Validated plotting paths, selections, aggregation settings and output limits."""
+
     input_dir: Path
     parameter_config: Path
     output_dir: Path
@@ -68,6 +74,9 @@ class PlotConfig:
 
 
 def load_config(path: str | Path) -> PlotConfig:
+    """Read a plotting INI, resolve its paths and validate selections, rendering options
+    and positive limits into PlotConfig.
+    """
     path = Path(path).resolve()
     parser = configparser.ConfigParser(interpolation=None)
 
@@ -75,9 +84,13 @@ def load_config(path: str | Path) -> PlotConfig:
         raise FileNotFoundError(path)
 
     def get(section: str, option: str, fallback="") -> str:
+        """Read an uninterpolated INI value using the supplied fallback when absent."""
         return parser.get(section, option, fallback=fallback)
 
     def resolved(value: str) -> Path:
+        """Resolve plotting paths against the directory above the INI's directory,
+        unless absolute.
+        """
         candidate = Path(value)
         # Paths are relative to the project root, assuming
         # config/plotting.ini is inside the config directory.
@@ -95,6 +108,9 @@ def load_config(path: str | Path) -> PlotConfig:
         raise ValueError("Invalid plotting phase")
 
     def plot_phases(section: str) -> tuple[str, ...]:
+        """Return a plot section's distinct valid phases, expanding an empty selection
+        or 'all' to all phases.
+        """
         requested = tuple(value.casefold() for value in items(get(section, "phases", "all")))
         if not requested or requested == ("all",):
             return ("preoperative", "intraoperative", "postoperative")

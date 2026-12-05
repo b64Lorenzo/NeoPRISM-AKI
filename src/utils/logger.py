@@ -14,7 +14,7 @@ _RUN_ID: ContextVar[str | None] = ContextVar("pipeline_run_id", default=None)
 
 @contextmanager
 def run_context() -> Iterator[None]:
-    """Share one invocation ID without retaining state between CLI calls."""
+    """Yield a logging context that shares a run ID with nested calls and restores prior state on exit."""
     token = _RUN_ID.set(_RUN_ID.get() or uuid4().hex)
     try:
         yield
@@ -45,6 +45,9 @@ _CLI_COMMANDS = frozenset(
 def _valid_failure_metadata(
     component: str, event: str, fields: dict[str, str | int]
 ) -> bool:
+    """Accept only declared CLI-failure and admission-marker-conflict field schemas for
+    persistent diagnostics.
+    """
     if (component, event) == ("cli", "command_failed"):
         command = fields.get("command")
         exception_type = fields.get("exception_type")
@@ -88,14 +91,20 @@ def _valid_failure_metadata(
 
 
 def _timestamp() -> str:
+    """Return the current UTC time in the persistent log's second-resolution format."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def log(level: str, component: str, message: str) -> None:
+    """Print a timestamped level, component and free-text message to the console only.
+    """
     print(f"{_timestamp()}|{level}|{component}|{message}")
 
 
 def _valid_problem(fields: dict[str, str | int]) -> bool:
+    """Accept exactly one nonzero integer exit code or a short identifier-shaped
+    exception type.
+    """
     code = fields.get("exit_code")
     name = fields.get("exception_type")
     return (fields.keys() == {"exit_code"} and type(code) is int and code != 0) or (
@@ -109,6 +118,9 @@ def _valid_problem(fields: dict[str, str | int]) -> bool:
 def _valid_lifecycle(
     level: str, component: str, event: str, fields: dict[str, str | int]
 ) -> bool:
+    """Validate allowed CLI/pipeline lifecycle events and structural fields before
+    persistent logging.
+    """
     if not all(type(value) is str for value in (level, component, event)):
         return False
     if component == "cli":
@@ -170,6 +182,9 @@ def log_event(level: str, component: str, event: str, **fields: str | int) -> No
 def _write_record(
     level: str, component: str, event: str, fields: dict[str, str | int]
 ) -> None:
+    """Append a timestamped structural record with the current run ID, echo non-errors
+    and report file-write failures to stderr.
+    """
     fields = dict(fields)
     run_id = _RUN_ID.get()
     if run_id is not None:

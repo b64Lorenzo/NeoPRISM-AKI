@@ -10,10 +10,14 @@ from typing import Iterable, Iterator
 
 
 def normalise(value: object) -> str:
-    return " ".join(str(value).strip().casefold().split())
+    """Convert a value to case-folded text with trimmed, collapsed whitespace."""
+    return " ".join(str(value).casefold().split())
 
 
 def csv_encoding_and_dialect(path: str | Path) -> tuple[str, csv.Dialect | type[csv.Dialect]]:
+    """Sample a CSV to choose UTF-8-with-BOM or cp1252 decoding and sniff its delimiter,
+    falling back to the Excel dialect.
+    """
     with Path(path).open("rb") as stream:
         sample_bytes = stream.read(65536)
     try:
@@ -30,10 +34,16 @@ def csv_encoding_and_dialect(path: str | Path) -> tuple[str, csv.Dialect | type[
 
 
 def is_missing(value: object, tokens: set[str]) -> bool:
+    """Check whether a value's normalized text occurs in the supplied normalized
+    missing-token set.
+    """
     return normalise(value) in tokens
 
 
 def number(value: object) -> float | None:
+    """Parse a finite float with dot or comma decimals; return None for missing, invalid
+    or nonfinite values.
+    """
     if value is None:
         return None
     try:
@@ -44,7 +54,7 @@ def number(value: object) -> float | None:
 
 
 def number_component(value: object) -> float | None:
-    """Parse a numeric lab value before an optional pipe-delimited annotation."""
+    """Return a finite numeric value before an optional pipe-delimited annotation, or None if invalid."""
     if value is None:
         return None
     return number(str(value).split("|", 1)[0])
@@ -56,6 +66,9 @@ class PatientCsvReader:
     timestamp_fields = ("unixtime", "datetime", "timestamp", "time")
 
     def __init__(self, paths: str | Path | Iterable[str | Path]) -> None:
+        """Inspect one patient's CSV headers and decoding settings to build a shared
+        sparse layout that preserves duplicate column occurrences.
+        """
         self.paths = (Path(paths),) if isinstance(paths, (str, Path)) else tuple(Path(path) for path in paths)
         if not self.paths:
             raise ValueError("A patient needs at least one CSV file")
@@ -80,6 +93,9 @@ class PatientCsvReader:
             self._sources.append((path, encoding, dialect, positions))
 
     def rows(self) -> Iterator[list[str]]:
+        """Stream source data rows in file order into the shared header layout, filling
+        absent columns with empty strings.
+        """
         for path, encoding, dialect, positions in self._sources:
             with path.open("r", encoding=encoding, newline="") as stream:
                 reader = csv.reader(stream, dialect)
@@ -91,6 +107,9 @@ class PatientCsvReader:
                     yield merged
 
     def find_index(self, names: list[str] | tuple[str, ...]) -> int | None:
+        """Return the first uniquely matched normalized header index among candidate
+        names, or None.
+        """
         for name in names:
             matches = self.columns.get(normalise(name), [])
             if len(matches) == 1:
@@ -98,6 +117,10 @@ class PatientCsvReader:
         return None
 
     def timestamp(self, row: list[str]) -> float | None:
+        """Return Unix seconds from a unique numeric or ISO timestamp column, or None
+        without a valid time; scale large millisecond values and interpret naive ISO
+        times as UTC.
+        """
         unix_indexes = self.columns.get("unixtime", [])
         if len(unix_indexes) == 1 and unix_indexes[0] < len(row):
             raw = row[unix_indexes[0]].strip()

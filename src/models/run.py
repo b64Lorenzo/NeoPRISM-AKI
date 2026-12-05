@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 
 from src.models.classification import fit, predict_csv
-from src.models.contracts import HIDDEN_ACTIVATIONS
+from src.models.contracts import HIDDEN_ACTIVATIONS, TARGETS
 from src.models.data import EVIDENCE_FILTERS
 
 
 def train_command(args):
+    """Train the selected classifier, print its JSON result and return CLI success."""
     options = {
         name: getattr(args, name, None)
         for name in (
@@ -41,6 +42,7 @@ def train_command(args):
 
 
 def predict_command(args):
+    """Predict an input CSV with a saved model, print the output count and return success."""
     count = predict_csv(
         args.model, args.input, args.output, expected_type=args.model_type
     )
@@ -49,6 +51,7 @@ def predict_command(args):
 
 
 def register_parser(commands):
+    """Register gradient-classifier train and predict subcommands on the CLI parser."""
     for prefix, kind in [
         ("logistic", "logistic_regression"),
         ("mlp", "multilayer_perceptron"),
@@ -71,7 +74,7 @@ def register_parser(commands):
             "--profile", help="INI section; defaults to the selected model type"
         )
         train.add_argument(
-            "--target-column", choices=["aki_label", "aki_stage"], default="aki_label"
+            "--target-column", choices=tuple(TARGETS), default="aki_label"
         )
         train.add_argument(
             "--features", nargs="+", help="Explicit feature columns, in model order"

@@ -22,6 +22,12 @@ phrases = operation start
 [boundary.operation_end]
 fields = epic.EVENTS.EVENT
 phrases = operation end
+[boundary.admission_start]
+fields = epic.EVENTS.EVENT
+phrases = admission start
+[boundary.admission_end]
+fields = epic.EVENTS.EVENT
+phrases = admission end
 [parameter.reading]
 phase = preoperative, intraoperative, postoperative
 source_fields = reading
@@ -70,7 +76,7 @@ def test_non_epic_namespaced_source_field_is_extracted(tmp_path):
         'type = str\ntimed = false\n',
     )
     config_path.write_text(config_text, encoding='utf8')
-    source = tmp_path / 'synthetic.csv'
+    source = tmp_path / 'ref_synthetic.csv'
     with source.open('w', newline='', encoding='utf8') as stream:
         writer = csv.writer(stream)
         writer.writerow([
@@ -87,7 +93,7 @@ def test_non_epic_namespaced_source_field_is_extracted(tmp_path):
     output = tmp_path / 'extracted'
     extract_parameters([source], output, config_path)
 
-    rows = table(output / 'unphased' / 'synthetic.csv')
+    rows = table(output / 'unphased' / 'ref_synthetic.csv')
     assert len(rows) == 1
     assert rows[0]['parameter_id'] == 'adm_deceased'
     assert rows[0]['source_field'] == 'q_umcg_aki_marco.adm_deceased'
@@ -95,12 +101,12 @@ def test_non_epic_namespaced_source_field_is_extracted(tmp_path):
 
 
 def two_operations(root):
-    first = records(root / 'synthetic.csv', [
+    first = records(root / 'ref_synthetic.csv', [
         [100, 'admission start', ''], [130, '', 10],
         [160, 'operation start', 20], [220, 'operation end', 30],
         [250, '', 31], [400, 'admission end', ''],
     ])
-    second = records(root / 'synthetic_part1.csv', [
+    second = records(root / 'ref_synthetic_part_1.csv', [
         [400, 'admission end', ''], [340, 'operation end', 50],
         [280, 'operation start', 40], [100, 'admission start', ''],
     ])
@@ -112,7 +118,7 @@ def test_family_keeps_two_alternating_operations_and_postoperative_periods(tmp_p
     output = tmp_path / 'extracted'
     result = extract_parameters(sources, output, parameter_config(tmp_path / 'parameters.ini'))
     def readings(phase):
-        return [r for r in table(output / phase / 'synthetic.csv') if r['parameter_id'] == 'reading']
+        return [r for r in table(output / phase / 'ref_synthetic.csv') if r['parameter_id'] == 'reading']
     assert [r['value'] for r in readings('preoperative')] == ['10']
     assert [r['value'] for r in readings('intraoperative')] == ['20', '40']
     assert [r['value'] for r in readings('postoperative')] == ['30', '31', '50']
@@ -129,16 +135,16 @@ def test_family_keeps_two_alternating_operations_and_postoperative_periods(tmp_p
 
 
 def test_later_admission_conflict_does_not_overwrite_existing_outputs(tmp_path):
-    valid = records(tmp_path / 'alpha.csv', [
+    valid = records(tmp_path / 'ref_alpha.csv', [
         [100, 'admission start', ''], [160, 'operation start', 20],
         [220, 'operation end', 30], [400, 'admission end', ''],
     ])
-    conflict = records(tmp_path / 'zeta.csv', [
+    conflict = records(tmp_path / 'ref_zeta.csv', [
         [100, 'admission start', ''], [101, 'admission start', ''],
         [160, 'operation start', 20], [220, 'operation end', 30],
     ])
     output = tmp_path / 'extracted'
-    phase_output = output / 'preoperative' / 'alpha.csv'
+    phase_output = output / 'preoperative' / 'ref_alpha.csv'
     phase_output.parent.mkdir(parents=True)
     phase_output.write_text('stale family output\n', encoding='utf8')
     summary = output / 'summary.csv'
@@ -158,7 +164,7 @@ def test_admission_conflict_producer_logs_only_allowlisted_metadata(tmp_path, mo
 
     log_path = tmp_path / 'logs/pipeline.log'
     monkeypatch.setattr(logger, 'LOG_FILE', log_path)
-    source = records(tmp_path / 'synthetic.csv', [
+    source = records(tmp_path / 'ref_synthetic.csv', [
         [100, 'admission start', ''], [101, 'admission start', ''],
         [160, 'operation start', 20], [220, 'operation end', 30],
     ])
@@ -186,7 +192,7 @@ def test_admission_conflict_producer_logs_only_allowlisted_metadata(tmp_path, mo
 
 
 def test_recognized_boundary_event_without_valid_timestamp_is_rejected(tmp_path):
-    source = records(tmp_path / 'synthetic.csv', [
+    source = records(tmp_path / 'ref_synthetic.csv', [
         ['', 'operation start', 20], [160, 'operation start', 21],
         [220, 'operation end', 30],
     ])
@@ -201,7 +207,7 @@ def test_event_matching_multiple_boundary_roles_is_rejected(tmp_path):
         config.replace('phrases = operation start', 'phrases = start'),
         encoding='utf8',
     )
-    source = records(tmp_path / 'synthetic.csv', [
+    source = records(tmp_path / 'ref_synthetic.csv', [
         [100, 'admission start', ''], [160, 'operation start', 20],
         [220, 'operation end', 30],
     ])
@@ -210,7 +216,7 @@ def test_event_matching_multiple_boundary_roles_is_rejected(tmp_path):
         extract_parameters([source], tmp_path / 'extracted', tmp_path / 'parameters.ini')
 
 
-def test_independent_views_reuse_only_original_preop_and_select_one_operation(tmp_path):
+def test_independent_views_use_only_indexed_local_preop_and_select_one_operation(tmp_path):
     output = tmp_path / 'extracted'
     extract_parameters(
         two_operations(tmp_path),
@@ -219,14 +225,14 @@ def test_independent_views_reuse_only_original_preop_and_select_one_operation(tm
     )
 
     def values(view, phase):
-        return [r['value'] for r in table(view / phase / 'synthetic.csv') if r['parameter_id'] == 'reading']
+        return [r['value'] for r in table(view / phase / 'ref_synthetic.csv') if r['parameter_id'] == 'reading']
 
     first = output / 'views' / 'operations' / 'operation_001'
     second = output / 'views' / 'operations' / 'operation_002'
     assert values(first, 'preoperative') == ['10']
     assert values(first, 'intraoperative') == ['20']
     assert values(first, 'postoperative') == ['30', '31']
-    assert values(second, 'preoperative') == ['10']
+    assert values(second, 'preoperative') == []
     assert values(second, 'intraoperative') == ['40']
     assert values(second, 'postoperative') == ['50']
     first_summary = table(first / 'summary.csv')[0]
@@ -237,7 +243,7 @@ def test_independent_views_reuse_only_original_preop_and_select_one_operation(tm
 
 def test_independent_rerun_removes_stale_operation_views(tmp_path):
     first, second = two_operations(tmp_path)
-    other = records(tmp_path / 'other.csv', [
+    other = records(tmp_path / 'ref_other.csv', [
         [100, 'admission start', ''], [160, 'operation start', 10],
         [220, 'operation end', 20], [400, 'admission end', ''],
     ])
@@ -256,9 +262,9 @@ def test_independent_rerun_removes_stale_operation_views(tmp_path):
     assert (output / 'views' / 'operations' / 'operation_001').is_dir()
     assert not stale_view.exists()
     assert not (
-        output / 'views' / 'operations' / 'operation_001' / 'intraoperative' / 'other.csv'
+        output / 'views' / 'operations' / 'operation_001' / 'intraoperative' / 'ref_other.csv'
     ).exists()
-    assert (output / 'intraoperative' / 'other.csv').is_file()
+    assert (output / 'intraoperative' / 'ref_other.csv').is_file()
 
 
 
@@ -271,9 +277,9 @@ def test_combined_view_uses_operation_union_and_last_postoperative_period(tmp_pa
     )
 
     view = output / 'views' / 'combined'
-    assert [r['value'] for r in table(view / 'intraoperative/synthetic.csv') if r['parameter_id'] == 'reading'] == ['20', '40']
-    assert [r['value'] for r in table(view / 'postoperative/synthetic.csv') if r['parameter_id'] == 'reading'] == ['50']
-    assert [r['operation_id'] for r in table(view / 'intraoperative/synthetic.csv') if r['parameter_id'] == 'reading'] == ['1', '2']
+    assert [r['value'] for r in table(view / 'intraoperative/ref_synthetic.csv') if r['parameter_id'] == 'reading'] == ['20', '40']
+    assert [r['value'] for r in table(view / 'postoperative/ref_synthetic.csv') if r['parameter_id'] == 'reading'] == ['50']
+    assert [r['operation_id'] for r in table(view / 'intraoperative/ref_synthetic.csv') if r['parameter_id'] == 'reading'] == ['1', '2']
 
 
 def test_derived_operation_duration_sums_disjoint_intervals(tmp_path):
@@ -294,11 +300,11 @@ derive = operation_duration
 
     extract_parameters(two_operations(tmp_path), output, config)
 
-    rows = table(output / 'intraoperative/synthetic.csv')
+    rows = table(output / 'intraoperative/ref_synthetic.csv')
     duration = next(row for row in rows if row['parameter_id'] == 'operation_duration')
     assert duration['value'] == '2'
     assert duration['operation_id'] == ''
-    combined_rows = table(output / 'views/combined/intraoperative/synthetic.csv')
+    combined_rows = table(output / 'views/combined/intraoperative/ref_synthetic.csv')
     combined_duration = next(row for row in combined_rows if row['parameter_id'] == 'operation_duration')
     assert combined_duration['value'] == '2'
 
@@ -323,7 +329,7 @@ derive = operation_duration
     for operation_id in (1, 2):
         operation_rows = table(
             independent_output / 'views' / 'operations' / f'operation_{operation_id:03d}'
-            / 'intraoperative/synthetic.csv'
+            / 'intraoperative/ref_synthetic.csv'
         )
         duration = next(
             row for row in operation_rows if row['parameter_id'] == 'operation_duration'
@@ -333,12 +339,12 @@ derive = operation_duration
 
 
 @pytest.mark.parametrize('mode, selected_stage', [
-    ('last', 0),
+    ('last', None),
     ('each', None),
-    ('combined', 2),
+    ('combined', None),
 ])
 def test_extracted_operation_ids_drive_separate_aki_windows(tmp_path, mode, selected_stage):
-    source = records(tmp_path / 'synthetic.csv', [
+    source = records(tmp_path / 'ref_synthetic.csv', [
         [100, 'admission start', ''], [130, '', 1],
         [160, 'operation start', ''], [220, 'operation end', ''],
         [250, '', 2], [280, 'operation start', ''],
@@ -351,16 +357,46 @@ def test_extracted_operation_ids_drive_separate_aki_windows(tmp_path, mode, sele
     config.write_text(text, encoding='utf8')
     output = tmp_path / 'extracted'
     extract_parameters([source], output, config)
+    from src.preprocessing.inputsModel.outcomes import EpisodeEvidence
+    from src.preprocessing.operation_metadata import load_operation_windows
+
+    windows = load_operation_windows(output, ['ref_synthetic'])
+    evidence = {}
+    for window in windows['ref_synthetic']:
+        if window.end is None:
+            raise AssertionError('The synthetic operation fixture must include operation ends')
+        followup_end = (window.postoperative_end if window.postoperative_end is not None
+                        else window.end + 4320)
+        evidence[('ref_synthetic', window.operation_id)] = EpisodeEvidence(
+            termination='live', renal_followup_end_minutes=followup_end,
+            renal_negative_adequate=True, renal_maximum_ascertained=True,
+            provenance='synthetic reviewed coverage',
+        )
 
     result = derive_labels(
         output,
-        ['synthetic'],
-        ClinicalLabelConfig(creatinine_unit='mg/dL', postoperative_mode=mode),
-    )['synthetic']
+        ['ref_synthetic'],
+        ClinicalLabelConfig(
+            creatinine_parameter_id='kreatinine', creatinine_unit='mg/dL',
+            baseline_strategy='preoperative_last', window_hours=72,
+            threshold_profile='neonatal_2017', postoperative_mode=mode,
+        ),
+        evidence,
+    )['ref_synthetic']
 
-    assert [result['operations'][operation_id]['stage'] for operation_id in (1, 2)] == [2, 0]
+    assert [result['operations'][operation_id]['stage'] for operation_id in (1, 2)] == [None, None]
+    assert result['operations'][1]['highest_observed_stage'] == 2
     assert result['stage'] == selected_stage
     assert result['operation_count'] == 2
+    assert result['operations'][1]['B_i'] == 1
+    assert result['operations'][2]['B_i'] is None
+    if mode == 'combined':
+        assert result['status'] == 'unknown'
+        assert result['B_i'] == 1
+        assert result['D_i'] is None
+        assert result['G_i'] == 0
+        assert result['aki_status'] == 'determined'
+        assert result['aki_stage_status'] == 'unknown'
 
 
 def _symlink_or_skip(link, target, *, target_is_directory=False):
@@ -371,7 +407,7 @@ def _symlink_or_skip(link, target, *, target_is_directory=False):
 
 
 def test_symlinked_views_ancestor_is_rejected_before_stale_cleanup(tmp_path):
-    source = records(tmp_path / 'synthetic.csv', [
+    source = records(tmp_path / 'ref_synthetic.csv', [
         [100, 'admission start', ''], [160, 'operation start', 20],
         [220, 'operation end', 30], [400, 'admission end', ''],
     ])
@@ -395,7 +431,7 @@ def test_symlinked_views_ancestor_is_rejected_before_stale_cleanup(tmp_path):
 
 @pytest.mark.parametrize('linked_target', ['patient', 'summary', 'operations'])
 def test_symlinked_view_output_files_are_rejected_before_any_view_write(tmp_path, linked_target):
-    source = records(tmp_path / 'synthetic.csv', [
+    source = records(tmp_path / 'ref_synthetic.csv', [
         [100, 'admission start', ''], [160, 'operation start', 20],
         [220, 'operation end', 30], [400, 'admission end', ''],
     ])
@@ -411,7 +447,7 @@ def test_symlinked_view_output_files_are_rejected_before_any_view_write(tmp_path
     if linked_target == 'patient':
         link_parent = view_root / 'intraoperative'
         link_parent.mkdir(parents=True)
-        link = link_parent / 'synthetic.csv'
+        link = link_parent / 'ref_synthetic.csv'
     else:
         view_root.mkdir(parents=True)
         link = view_root / f'{linked_target}.csv'
@@ -421,7 +457,7 @@ def test_symlinked_view_output_files_are_rejected_before_any_view_write(tmp_path
         extract_parameters([source], output, config)
 
     assert protected.read_text(encoding='utf8') == 'external sentinel\n'
-    assert not (view_root / 'preoperative' / 'synthetic.csv').exists()
+    assert not (view_root / 'preoperative' / 'ref_synthetic.csv').exists()
 
 
 def _output_bytes(output):
@@ -434,11 +470,11 @@ def _output_bytes(output):
 @pytest.mark.parametrize('scenario, relative_path', [
     ('new', 'views/operations/operation_999/manual_analysis.txt'),
     ('new', 'views/operations/operation_001/intraoperative/manual_analysis.csv'),
-    ('new', 'views/operations/operation_001/intraoperative/synthetic.csv'),
+    ('new', 'views/operations/operation_001/intraoperative/ref_synthetic.csv'),
     ('new', 'views/operations/operation_001/summary.csv'),
     ('new', 'views/operations/operation_001/operations.csv'),
     ('owned_extra', 'views/operations/operation_002/manual_analysis.txt'),
-    ('owned_changed', 'views/operations/operation_001/intraoperative/synthetic.csv'),
+    ('owned_changed', 'views/operations/operation_001/intraoperative/ref_synthetic.csv'),
 ])
 def test_unowned_view_artifacts_fail_before_any_output_changes(tmp_path, scenario, relative_path):
     first, second = two_operations(tmp_path)
@@ -450,7 +486,7 @@ def test_unowned_view_artifacts_fail_before_any_output_changes(tmp_path, scenari
     if scenario != 'new':
         extract_parameters([first, second], output, config)
     else:
-        canonical = output / 'preoperative/synthetic.csv'
+        canonical = output / 'preoperative/ref_synthetic.csv'
         canonical.parent.mkdir(parents=True)
         canonical.write_text('previous canonical output\n', encoding='utf8')
         (output / 'summary.csv').write_text('previous summary\n', encoding='utf8')

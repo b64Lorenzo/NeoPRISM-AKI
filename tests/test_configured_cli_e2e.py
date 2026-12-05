@@ -80,10 +80,19 @@ def _verify(output, kind):
     with (output / "validation/confusion_matrix.csv").open(newline="") as stream:
         table = list(csv.reader(stream))
     split = json.loads((output / "split.json").read_text())
+    metrics = json.loads((output / "validation/metrics.json").read_text())
     assert len(table) == 5
-    assert sum(int(value) for row in table[1:] for value in row[1:]) == len(
-        split["validation_patient_ids"]
-    )
+    if metrics["privacy_suppressed"]:
+        assert all(
+            value is None
+            for row in metrics["confusion_matrix"]
+            for value in row
+        )
+        assert all(value == "SUPPRESSED" for row in table[1:] for value in row[1:])
+    else:
+        assert sum(int(value) for row in table[1:] for value in row[1:]) == len(
+            split["validation_patient_ids"]
+        )
     return split
 
 

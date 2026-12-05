@@ -58,9 +58,9 @@ def test_aliases_coalesce_into_chronological_operations_under_permutations():
             result = timeline.build_timeline(shuffled)
 
             assert result.operations == (
-                timeline.Operation(1, 100, 200, 300),
-                timeline.Operation(2, 300, 400, 600),
-                timeline.Operation(3, 600, 700, None),
+                timeline.Operation(1, 100, 200, 300, transition_status="next_operation_start"),
+                timeline.Operation(2, 300, 400, 600, preoperative_start=300, transition_status="next_operation_start"),
+                timeline.Operation(3, 600, 700, None, preoperative_start=600),
             )
             assert result.operation_count == 3
             assert result.phase_at(250) == ("postoperative", 1)
@@ -82,8 +82,8 @@ def test_incomplete_last_operation_is_counted_and_caps_previous_postoperative():
     )
 
     assert result.operations == (
-        timeline.Operation(1, 100, 200, 300),
-        timeline.Operation(2, 300, None, None),
+        timeline.Operation(1, 100, 200, 300, transition_status="next_operation_start"),
+        timeline.Operation(2, 300, None, None, preoperative_start=300),
     )
     assert result.operation_count == 2
     assert result.phase_at(299) == ("postoperative", 1)
@@ -129,8 +129,8 @@ def test_matching_admissions_are_verified_and_discharge_caps_postoperative(mode)
         assert result.admission_end == 500
         assert result.admission_status == "verified"
         assert result.operations == (
-            timeline.Operation(1, 100, 200, 300),
-            timeline.Operation(2, 300, 400, 500),
+            timeline.Operation(1, 100, 200, 300, transition_status="next_operation_start"),
+            timeline.Operation(2, 300, 400, 500, preoperative_start=300, transition_status="admission_end"),
         )
         assert result.phase_at(-1000) == ("preoperative", None)
         assert result.phase_at(499) == ("postoperative", 2)
@@ -450,7 +450,7 @@ def test_zero_and_negative_seconds_preserve_earliest_start_and_exact_end(
         ]
     )
 
-    assert result.operations == (timeline.Operation(1, start, end, end),)
+    assert result.operations == (timeline.Operation(1, start, end, end, transition_status="admission_end"),)
     assert result.time_origin == start
     assert result.phase_at(start) == ("intraoperative", 1)
     assert result.phase_at(end) is None
@@ -485,8 +485,8 @@ def test_single_pass_marker_iterables_in_read_only_document_mappings():
 
     assert result.admission_status == "verified"
     assert result.operations == (
-        timeline.Operation(1, 100, 200, 250),
-        timeline.Operation(2, 300, 400, 450),
+        timeline.Operation(1, 100, 200, 250, postoperative_transition=250, transition_status="explicit"),
+        timeline.Operation(2, 300, 400, 450, preoperative_start=250, postoperative_transition=450, transition_status="explicit"),
     )
 
 

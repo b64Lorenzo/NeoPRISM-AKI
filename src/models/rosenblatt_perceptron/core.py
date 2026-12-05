@@ -11,20 +11,32 @@ from math import isfinite
 
 @dataclass
 class Perceptron:
+    """Signed binary linear classifier storing feature weights, bias and update threshold."""
+
     weights: list[float]
     bias: float = 0.0
     threshold: float = 0.0
 
     def score(self, x):
+        """Return the weighted feature sum plus bias after checking vector width and
+        finite input values.
+        """
         if len(x) != len(self.weights) or not all(isfinite(float(v)) for v in x):
             raise ValueError("Invalid feature vector")
         return sum(w * float(v) for w, v in zip(self.weights, x)) + self.bias
 
     def predict(self, x):
+        """Classify one feature vector as +1 for a nonnegative raw score, otherwise -1;
+        the training threshold is not an inference cutoff.
+        """
         return 1 if self.score(x) >= 0 else -1
 
 
 def _train_rosenblatt(examples, max_epochs, threshold, clamped, history=None):
+    """Train signed examples in fixed order with dimension-scaled updates and optional
+    clamping; append epoch diagnostics if requested and return weights, epochs,
+    update count, convergence and per-example strengths.
+    """
     if max_epochs < 1 or not isfinite(threshold):
         raise ValueError("Maximum epochs must be positive and threshold must be finite")
     if not examples or not examples[0][0]:
@@ -89,7 +101,7 @@ def train_rosenblatt(examples, max_epochs=100, threshold=0.0, clamped=False):
 
 
 def train(X, y, *, epochs=100, threshold=0.0, clamped=False):
-    """Run the same algorithm, exposing model state and epoch diagnostics."""
+    """Fit a Perceptron on signed feature rows and return it with epoch, update, convergence and history statistics."""
     if len(X) != len(y):
         raise ValueError("Training requires aligned examples")
     history = []

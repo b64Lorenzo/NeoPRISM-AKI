@@ -11,20 +11,30 @@ from src.preprocessing.plotting.selection import ParameterInfo
 
 
 def _slug(value: str) -> str:
+    """Return a filesystem-friendly plot stem, using 'plot' if sanitization leaves no
+    characters.
+    """
     return re.sub(r'[^A-Za-z0-9_.-]+', '_', value).strip('._') or 'plot'
 
 
 def _save(fig: go.Figure, path: Path, theme: str) -> None:
+    """Apply the selected Plotly theme and margins, create parent directories and write
+    a complete HTML chart using CDN JavaScript.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.update_layout(template='plotly_dark' if theme == 'dark' else 'plotly_white', margin=dict(l=90, r=40, t=85, b=110))
     fig.write_html(str(path), include_plotlyjs='cdn', full_html=True)
 
 
 def _filename(p: ParameterInfo) -> str:
+    """Return an HTML basename combining sanitized phase and parameter identifiers."""
     return f'{_slug(p.phase)}_{_slug(p.id)}.html'
 
 
 def _categories(rows: list[Observation]) -> list[tuple[str, int]]:
+    """Count distinct patients per exact categorical value and return descending counts
+    with lexical tie-breaking.
+    """
     category_patients = defaultdict(set)
     for row in rows:
         category_patients[row.value].add(row.patient_id)
@@ -32,6 +42,9 @@ def _categories(rows: list[Observation]) -> list[tuple[str, int]]:
 
 
 def plot_distributions(observations: list[Observation], catalog: dict[str, ParameterInfo], config: PlotConfig) -> int:
+    """Write per-parameter numeric histograms or categorical patient-count bars from
+    selected observations; return the chart count.
+    """
     grouped = by_parameter(observations)
     count = 0
     for key, p in catalog.items():
@@ -63,6 +76,9 @@ def plot_distributions(observations: list[Observation], catalog: dict[str, Param
 
 
 def plot_frequencies(observations: list[Observation], catalog: dict[str, ParameterInfo], config: PlotConfig) -> int:
+    """Write categorical patient-frequency bars, optionally as percentages of observed
+    patients; return the chart count.
+    """
     grouped = by_parameter(observations)
     count = 0
     for key, p in catalog.items():
@@ -84,6 +100,9 @@ def plot_frequencies(observations: list[Observation], catalog: dict[str, Paramet
 
 
 def plot_missingness(observations: list[Observation], catalog: dict[str, ParameterInfo], patients: list[str], config: PlotConfig, *, filename: str = "missingness.html", title: str = "Missing data by patient and phase") -> int:
+    """Write a patient-by-parameter observation-presence heatmap within the patient
+    limit; return one, or zero for an empty selection.
+    """
     total_identifiers = len(patients)
     patients = patients[:config.max_patients]
     if not patients or not catalog:
@@ -102,6 +121,9 @@ def plot_missingness(observations: list[Observation], catalog: dict[str, Paramet
 
 
 def plot_value_heatmap(observations: list[Observation], catalog: dict[str, ParameterInfo], patients: list[str], config: PlotConfig) -> int:
+    """Write a numeric patient-aggregate heatmap with display-only column scaling and
+    original hover values; return one, or zero without patients or numeric columns.
+    """
     total_identifiers = len(patients)
     patients = patients[:config.max_patients]
     keys = [key for key, p in catalog.items() if p.type in {'numeric', 'timeseries'}]
@@ -131,6 +153,8 @@ def plot_value_heatmap(observations: list[Observation], catalog: dict[str, Param
 
 
 def _subplots(keys: list[str], title: str):
+    """Build a vertically stacked Plotly figure with one shared-time-axis panel per key.
+    """
     fig = make_subplots(rows=len(keys), cols=1, shared_xaxes=True, subplot_titles=keys,
         vertical_spacing=min(0.08, 0.4 / max(1, len(keys))))
     fig.update_layout(title=title, height=max(500, 320 * len(keys)))
@@ -138,6 +162,9 @@ def _subplots(keys: list[str], title: str):
 
 
 def plot_time_series(observations: list[Observation], catalog: dict[str, ParameterInfo], config: PlotConfig) -> int:
+    """Write phase-specific numeric time-series charts grouped by parameter, class or
+    family with limited patient traces; return the chart count.
+    """
     grouped = by_parameter(observations)
     groups = defaultdict(list)
     for key, p in catalog.items():
@@ -174,6 +201,9 @@ def plot_time_series(observations: list[Observation], catalog: dict[str, Paramet
 
 
 def plot_patient_timelines(observations: list[Observation], catalog: dict[str, ParameterInfo], patients: list[str], config: PlotConfig) -> int:
+    """Write limited per-patient timelines with separate numeric parameter panels using
+    original values; return the chart count.
+    """
     grouped = by_parameter(observations)
     count = 0
     for patient in patients[:config.timeline_max_patients]:

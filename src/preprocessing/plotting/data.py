@@ -15,6 +15,8 @@ PHASES = ('preoperative', 'intraoperative', 'postoperative')
 
 @dataclass(frozen=True)
 class Observation:
+    """One patient/phase parameter observation with parsed time, value and provenance."""
+
     patient_id: str
     phase: str
     parameter_id: str
@@ -24,13 +26,18 @@ class Observation:
     source_field: str = ""
     value_origin: str = "observed"
     operation_id: int | None = None
+    unit: str = ""
 
     @property
     def key(self) -> str:
+        """Return the phase-qualified parameter key used by the plotting catalog."""
         return f'{self.phase}/{self.parameter_id}'
 
 
 def load_observations(input_dir: Path, catalog: dict[str, ParameterInfo], selected_patients: tuple[str, ...] = ()) -> tuple[list[Observation], list[str]]:
+    """Read selected phase CSVs into observations and sorted patient IDs; validate
+    headers, elapsed times, operation IDs and requested patients.
+    """
     observations = []
     patients = set()
     wanted = set(selected_patients)
@@ -76,6 +83,7 @@ def load_observations(input_dir: Path, catalog: dict[str, ParameterInfo], select
                         (row.get("source_field") or "").strip(),
                         (row.get("value_origin") or "observed").strip(),
                         operation_id,
+                        (row.get("unit") or "").strip(),
                     ))
     unknown = wanted - patients
     if unknown:
@@ -84,6 +92,8 @@ def load_observations(input_dir: Path, catalog: dict[str, ParameterInfo], select
 
 
 def by_parameter(observations: list[Observation]) -> dict[str, list[Observation]]:
+    """Group observations by their phase-qualified parameter keys, preserving row order.
+    """
     result = defaultdict(list)
     for item in observations:
         result[item.key].append(item)
@@ -91,6 +101,9 @@ def by_parameter(observations: list[Observation]) -> dict[str, list[Observation]
 
 
 def patient_numeric_values(observations: list[Observation], aggregation: str) -> dict[str, float]:
+    """Reduce each patient's available numeric observations using the named mean,
+    median, minimum or maximum aggregation.
+    """
     grouped = defaultdict(list)
     for row in observations:
         if row.numeric_value is not None:
@@ -135,6 +148,9 @@ def load_patient_boundaries(input_dir: Path, patients: list[str]) -> dict[str, d
 
 
 def _operation_id(raw_value: str | None, path: Path) -> int | None:
+    """Parse a strictly positive decimal operation ID, return None for blank input and
+    reject invalid tokens.
+    """
     raw = (raw_value or "").strip()
     if not raw:
         return None

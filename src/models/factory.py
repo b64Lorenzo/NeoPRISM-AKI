@@ -2,6 +2,9 @@
 
 
 def model_class(model_type):
+    """Lazily return the numerical classifier class for a supported model type,
+    rejecting unknown types.
+    """
     if model_type == "multilayer_perceptron":
         from src.models.neural_network import MultiLayerPerceptron
 
@@ -18,6 +21,9 @@ def model_class(model_type):
 
 
 def create_model(model_type, constructor):
+    """Instantiate a supported classifier from keyword settings, converting constructor
+    argument errors to ValueError.
+    """
     try:
         return model_class(model_type)(**constructor)
     except TypeError as error:
@@ -25,10 +31,15 @@ def create_model(model_type, constructor):
 
 
 def fit_numeric(model_type, x, y, constructor, fit_options):
+    """Fit a newly constructed classifier on numerical features and labels and return
+    its portable model dictionary.
+    """
     model = create_model(model_type, constructor)
     model.fit(x, y, **fit_options)
     return model.to_dict()
 
 
 def restore_model(model_type, payload):
+    """Validate and reconstruct a supported classifier from its saved model dictionary.
+    """
     return model_class(model_type).from_dict(payload)

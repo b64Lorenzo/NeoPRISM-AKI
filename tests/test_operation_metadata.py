@@ -197,3 +197,114 @@ def test_legacy_timestamps_remain_finite_when_present(tmp_path, column):
     (tmp_path / 'summary.csv').write_text(f'patient_id,{column}\np1,nan\n')
     with pytest.raises(ValueError, match=column):
         load_windows(tmp_path)
+
+
+EXTENDED_COLUMNS = [*COLUMNS, 'preoperative_start_minutes',
+                    'postoperative_transition_minutes', 'transition_status']
+
+
+@pytest.mark.parametrize('changes', [
+    {'transition_status': 'verified'},
+    {'transition_status': 'explicit', 'postoperative_transition_minutes': ''},
+    {'transition_status': 'unverified'},
+    {'transition_status': 'next_operation_start'},
+    {'transition_status': 'admission_end'},
+    {'preoperative_start_minutes': 1},
+    {'preoperative_start_minutes': 'nan'},
+    {'postoperative_transition_minutes': 'nan'},
+    {'postoperative_transition_minutes': 59},
+    {'postoperative_transition_minutes': 99},
+    {'postoperative_end_minutes': '', 'transition_status': 'admission_end',
+     'postoperative_transition_minutes': ''},
+    {'operation_end_minutes': ''},
+])
+def test_extended_transition_metadata_rejects_contradictory_evidence(tmp_path, changes):
+    row = dict(zip(EXTENDED_COLUMNS, ['p1', 1, 0, 60, 100, '', 100, 'explicit']))
+    row.update(changes)
+    write_operations(tmp_path, [[row[column] for column in EXTENDED_COLUMNS]], EXTENDED_COLUMNS)
+    with pytest.raises(ValueError):
+        load_windows(tmp_path)
+
+
+def test_declared_optional_metadata_columns_cannot_be_truncated(tmp_path):
+    write_operations(tmp_path, [['p1', 1, 0, 60, 100]], EXTENDED_COLUMNS)
+    with pytest.raises(ValueError, match='operations.csv'):
+        load_windows(tmp_path)
+
+
+def test_legacy_next_start_cap_is_labeled_fallback_not_explicit_transition(tmp_path):
+    write_operations(tmp_path, [['p1', 1, 0, 60, ''], ['p1', 2, 300, 360, '']])
+    first, final = load_windows(tmp_path)['p1']
+    assert first.postoperative_end == 300
+    assert first.postoperative_transition is None
+    assert first.transition_status == 'next_operation_start'
+    assert final.preoperative_start == 300
+    assert final.postoperative_end is None
+    assert final.postoperative_transition is None
+    assert final.transition_status == 'unverified'
+
+
+def test_legacy_finite_cap_does_not_assert_transition_evidence(tmp_path):
+    write_operations(tmp_path, [['p1', 1, 0, 60, 100]])
+    window, = load_windows(tmp_path)['p1']
+    assert window.postoperative_end == 100
+    assert window.postoperative_transition is None
+    assert window.transition_status == 'unverified'
+
+
+def test_final_next_operation_fallback_requires_a_later_original_operation(tmp_path):
+    write_operations(tmp_path, [['p1', 1, 0, 60, 100, '', '', 'next_operation_start']], EXTENDED_COLUMNS)
+    (tmp_path / 'summary.csv').write_text(
+        'patient_id,operation_count,original_operation_count\np1,1,1\n', encoding='utf8')
+
+    with pytest.raises(ValueError, match='later original operation'):
+        load_windows(tmp_path)
+
+
+def test_final_next_operation_fallback_rejects_unknown_original_count(tmp_path):
+    write_operations(tmp_path, [['p1', 1, 0, 60, 100, '', '', 'next_operation_start']], EXTENDED_COLUMNS)
+    (tmp_path / 'summary.csv').write_text(
+        'patient_id,operation_count\np1,1\n', encoding='utf8')
+
+    with pytest.raises(ValueError, match='later original operation'):
+        load_windows(tmp_path)
+
+
+def test_selected_view_can_retain_next_operation_fallback_with_a_later_original_id(tmp_path):
+    write_operations(tmp_path, [['p1', 2, 300, 360, 500, '', '', 'next_operation_start']], EXTENDED_COLUMNS)
+    (tmp_path / 'summary.csv').write_text(
+        'patient_id,operation_count,original_operation_count,selected_operation_id\np1,1,3,2\n',
+        encoding='utf8')
+
+    window, = load_windows(tmp_path)['p1']
+
+    assert window.operation_id == 2
+    assert window.postoperative_end == 500
+    assert window.transition_status == 'next_operation_start'
+
+
+def test_fallback_next_start_provenance_must_agree_with_the_next_start(tmp_path):
+    write_operations(tmp_path, [
+        ['p1', 1, 0, 60, 100, '', '', 'next_operation_start'],
+        ['p1', 2, 300, 360, '', '', '', 'unverified'],
+    ], EXTENDED_COLUMNS)
+    with pytest.raises(ValueError, match='next operation start'):
+        load_windows(tmp_path)
+
+
+def test_summary_from_multiple_operations_requires_selected_identity_without_index(tmp_path):
+    (tmp_path / 'summary.csv').write_text(
+        'patient_id,operation_count,original_operation_count,operation_start_minutes,operation_end_minutes\n'
+        'p1,1,2,300,360\n')
+    with pytest.raises(ValueError, match='selected_operation_id'):
+        load_windows(tmp_path)
+
+
+@pytest.mark.parametrize('selected_id', ['1', '02', '3'])
+def test_indexed_selected_identity_must_be_canonical_and_match_the_window(tmp_path, selected_id):
+    write_operations(tmp_path, [['p1', 2, 300, 360, 500]])
+    (tmp_path / 'summary.csv').write_text(
+        'patient_id,operation_count,original_operation_count,selected_operation_id\n'
+        f'p1,1,2,{selected_id}\n')
+    with pytest.raises(ValueError, match='selected_operation_id'):
+        load_windows(tmp_path)

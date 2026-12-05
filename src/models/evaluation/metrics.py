@@ -5,6 +5,9 @@ from numbers import Integral
 
 
 def confusion_matrix(y_true, y_pred, *, labels):
+    """Return truth-row/prediction-column counts in declared label order; reject empty,
+    misaligned or out-of-vocabulary predictions.
+    """
     truth, predicted, order = list(y_true), list(y_pred), list(labels)
     if not truth or len(truth) != len(predicted):
         raise ValueError("Mismatched or empty predictions")
@@ -24,10 +27,14 @@ def confusion_matrix(y_true, y_pred, *, labels):
 
 
 def _ratio(numerator, denominator):
+    """Return numerator divided by denominator, or None when the denominator is zero."""
     return numerator / denominator if denominator else None
 
 
 def classification_metrics(y_true, y_pred, *, labels):
+    """Return confusion counts, accuracy, per-class precision/recall/F1 and macro
+    averages, excluding undefined ratios from each macro mean.
+    """
     labels = [int(v) if isinstance(v, Integral) else v for v in labels]
     matrix = confusion_matrix(y_true, y_pred, labels=labels)
     per_class = []
@@ -59,7 +66,7 @@ def classification_metrics(y_true, y_pred, *, labels):
 
 
 def evaluate_binary(y_true, y_pred, scores=None):
-    """Legacy clinical binary metric names, backed by the shared matrix."""
+    """Return binary confusion counts, AKI sensitivity/precision and related metrics; add AUC when scores are supplied."""
     y_true = list(y_true)
     report = classification_metrics(y_true, y_pred, labels=[-1, 1])
     (tn, fp), (fn, tp) = report["confusion_matrix"]
@@ -88,7 +95,7 @@ def evaluate_binary(y_true, y_pred, scores=None):
 
 
 def auc(y, scores):
-    """Tie-aware binary rank AUC; scores need not be calibrated probabilities."""
+    """Return tie-aware rank AUC for aligned -1/+1 labels and finite scores, or None without both classes."""
     y, scores = list(y), [float(value) for value in scores]
     if not y or len(y) != len(scores):
         raise ValueError("Score length mismatch or empty truth")

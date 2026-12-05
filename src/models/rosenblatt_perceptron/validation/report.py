@@ -1,3 +1,5 @@
+"""Write validation metrics, patient-level predictions and optional plots."""
+
 import csv
 from pathlib import Path
 
@@ -17,6 +19,9 @@ def save_report(
     score_labels=None,
     score_kind="decision_score",
 ):
+    """Write shared classification reports and patient-aligned prediction CSVs, add
+    optional binary diagnostic plots and return computed metrics.
+    """
     labels = list(labels)
     if label_names is None and labels == [-1, 1]:
         label_names = ["No AKI (-1)", "AKI (+1)"]

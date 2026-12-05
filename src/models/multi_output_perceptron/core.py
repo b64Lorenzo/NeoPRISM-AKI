@@ -24,12 +24,15 @@ class MultiOutputPerceptron:
     """
 
     def __init__(self, seed=2026):
+        """Validate the shuffle seed and initialize empty history before fitting any
+        weights.
+        """
         self.seed = integer(seed, "seed", minimum=0)
         self.history_ = []
 
     @numerically_checked
     def fit(self, X, y, *, epochs=1000, learning_rate=0.05):
-        """Fit fresh zero weights using seeded, sequential mistake updates."""
+        """Train fresh zero weights on row-sample X and labels y with seeded mistake updates; record epoch history and return self."""
         epochs = integer(epochs, "epochs")
         learning_rate = real_number(learning_rate, "learning_rate", positive=True)
         X = features(X)
@@ -73,6 +76,9 @@ class MultiOutputPerceptron:
         return X @ self.weights_.T + self.bias_
 
     def predict(self, X):
+        """Return the class with the highest raw score per feature row, breaking ties by
+        sorted classes_ order.
+        """
         scores = self.decision_function(X)
         return self.classes_[np.argmax(scores, axis=1)]
 

@@ -1,210 +1,79 @@
-# CSV inventories, filename grouping and pipeline logging
+# CSV inventories, identity and logging
 
-These utilities are local inspection tools, not clinical adjudication. They do not infer units, operation boundaries, outcomes or verified patient/admission identity from field names or filenames.
+Local inspection, not adjudication: filenames and headers do not verify patient/admission identity, units, timing or outcomes.
 
-## Persistent logging from startup
+## Filename identity
 
-The following describes the existing pipeline logging contract. The CSV inventory update does not modify the logger or pipeline orchestration; verify this contract against the installed versions of those modules.
-
-`logs/pipeline.log` is opened in append mode at command startup, before the pipeline XML is loaded. Pipeline API calls also log their own start. Records use readable UTC text:
+`ref` is the **only supported** grouping policy in the current candidate. CLI, INI and XML reject the removed `conservative` and `numbered` modes; migrate filenames to the declared grammar only after identity review:
 
 ```text
-YYYY-MM-DDTHH:MM:SSZ|INFO|cli|command_started command=pipeline run=<invocation-id>
-YYYY-MM-DDTHH:MM:SSZ|INFO|pipeline|pipeline_started run=<invocation-id>
+ref_<patient-id>[_partN|_part_N].csv
+```
+
+| Rule | Examples / meaning |
+|---|---|
+| Case-sensitive `ref_`; case-insensitive extension | `ref_13.CSV` accepted |
+| ID: ASCII letters, digits, hyphens and internal underscores | `ref_0013`, `ref_13` and `ref_13_1` stay distinct |
+| Base is part 0; shards require `_partN` or `_part_N` with a positive unpadded ASCII number | `ref_13.csv`, `ref_13_part1.csv`, `ref_13_part_2.csv` |
+| Numeric order; no sibling/base requirement or 99-part limit | Singleton `ref_13_part_10.csv` remains family `ref_13` |
+| Families isolated by containing directory | Same spelling in different directories is not merged |
+
+`ref_13_1.csv` is the distinct patient ID `ref_13_1`, not a shard of `ref_13`. `ref_13_part0.csv`, `ref_13_part01.csv`, `ref_13_part_0.csv`, `ref_13_part_01.csv`, `ref 13.csv`, `Ref_13.csv` and `ref.csv` are invalid. The suffix `_partN` / `_part_N` is reserved for shards, so a patient ID ending in that pattern cannot be represented unambiguously by this grammar. The prefix is case-sensitive; `.csv` extension matching is case-insensitive. Patient ID spelling (including case and leading zeros) is preserved. File-part order is not clinical chronology. Families are grouped within their containing directory; extraction rejects a duplicate resulting patient ID across directories.
+
+**Migration:** use only `ref_<patient-id>[_partN|_part_N].csv`; bare numeric suffixes remain part of the patient ID. Singleton shards need no base or sibling. Do not rename raw files to force acceptance; reconcile identity first and use approved copies. Regenerate reports/extractions in fresh destinations. Family counts are not verified patient denominators.
+
+## Header versus value scans
+
+```bash
+uv run python -m src.cli csv-header --input path/to/ref_exports --output-dir path/to/new_inventory --grouping ref
+uv run python -m src.cli csv-header --input path/to/ref_exports --output-dir path/to/new_field_inventory --field epic.EVENTS.EVENT --field epic.INGREEP.AN_PROC_NAME
+```
+
+Example field names are literal selections, **not inferred clinical defaults**. Use `--help` for optional output paths and aliases.
+
+```mermaid
+flowchart LR
+  C[CSV inputs] --> H[Bounded header records]
+  H --> R[Header inventory / summary]
+  C -->|explicit field selection| F[Stream literal cells]
+  F --> V[Full observations / frequencies / field Markdown]
+  C -->|event-reports opt-in| E[Legacy event reports]
+```
+
+| Output | Contents |
+|---|---|
+| `header_inventory.csv` | Input/relative filename, convention family/part, one-based column position, exact header |
+| `header_summary.md` | Schemas, header presence, filename-family counts, source-class index and files refreshed |
+| `field_summary.csv` | Requested-field availability, slots, empty/unavailable cells, distinct values |
+| `field_values.csv` | Every distinct literal value, occurrence and distinct-file counts; no top-N limit |
+| `field_observations.csv` | Every selected slot, duplicates included; input ordinal, filename, logical data-record ordinal, column, field, value, `cell_present` |
+| `field_<source-field>_summary.md` | Per-field availability and complete frequency table; unsafe/long/conflicting names get sanitized/hash suffixes listed in the header summary |
+
+Without field selections or `--event-reports`, only bounded first logical records are read, including quoted-newline/tab-separated headers; no data-row scan. `--field`/`--fields` accept multiple/repeated selections. Matching is literal, case-sensitive and vendor-independent. Blank/duplicate requests fail; duplicate source-column names remain separate positions. Quote names containing spaces. An absent requested field still gets a summary.
+
+### Literal semantics and privacy
+
+- Absent columns create no observations. Short-row cells are unavailable (`cell_present=false`); present empty strings count as empty values.
+- Case, whitespace, `NA`, `nan`, numeric codes and formula-like strings remain literal. Nonempty means not exactly `""`, not clinically nonmissing.
+- Frequencies count cells/files, not patients. Percentages include present empty cells, exclude unavailable cells, round to two decimals; descending count then literal value breaks ties.
+- Record ordinals count logical CSV records, not lines. Observation rows stream; frequency memory scales with distinct value/file combinations. High cardinality can produce large reports.
+- Selected-field scans validate UTF-8/BOM with CP1252 fallback, even for late invalid UTF-8; mixed encodings are unsupported. Header-only mode does not gain a data scan.
+- **All CSV/Markdown inventories are unsuppressed sensitive exports.** Filenames or literal values may identify patients; field summaries are not safe merely because dedicated patient filenames are omitted. Keep reports/transcripts private and outside Git. CSV quoting does not neutralize spreadsheet formulas.
+
+`--event-reports` adds `event_values.csv`, `event_values_summary.md`, `patient_events.csv`. Unlike literal inventories, its legacy reader normalizes `epic.EVENTS.EVENT` / `epic.EVENT.name`, trims values and excludes empty/`na`/`n/a`/`null`/`none`/`nan`. Duplicate families across directories fail rather than merge; duplicate-column handling and encoding detection are less strict. Neither mode infers clinical phases. Direct `write_field_reports(..., grouping="ref")` validates/orders families; omitting grouping skips ref-family grouping but retains path-sorted discovery order.
+
+## Publication and XML
+
+Targets are preflighted for input collisions (including hardlinks) and symlinks. Parsing is staged before per-file replacement: failures before publication preserve old reports, but publication is not a set-wide transaction or lock. Use trusted single-writer directories. Header-only reruns leave old value reports; reducing selections leaves old field Markdown. Prefer fresh destinations.
+
+Explicit inputs inside the output subtree are rejected, even when automatic discovery would exclude that subtree. XML `csvHeader` runs first, has independent inputs/output and accepts `grouping="ref"` plus literal `<field>` children. Whitespace inside `<field>` is significant. Disabled/omitted stages read no input or create reports; local XML is not rewritten/enabled. See [XML](xml-pipeline.md).
+
+## Logging
+
+After successful argument parsing, `logs/pipeline.log` opens append-only before XML loading; `--help`/usage errors do not start logging. API pipeline calls also log start. Entries use UTC structural text:
+
+```text
 YYYY-MM-DDTHH:MM:SSZ|INFO|pipeline|stage_started run=<invocation-id> stage=csv_header
-YYYY-MM-DDTHH:MM:SSZ|INFO|pipeline|stage_completed run=<invocation-id> stage=csv_header
-YYYY-MM-DDTHH:MM:SSZ|INFO|pipeline|pipeline_completed run=<invocation-id>
-YYYY-MM-DDTHH:MM:SSZ|INFO|cli|command_completed command=pipeline run=<invocation-id>
 ```
 
-A failed stage, nonzero return, invalid configuration or interruption gets a failure/interruption record rather than a false completion. Repeated invocations have distinct IDs; nested pipeline calls share their caller's ID. Existing history, including old JSON lines, is not rewritten. If the file cannot be written, a safe warning is printed and the original command result is preserved.
-
-Only allowlisted structural metadata is persisted. Source paths, filenames, patient identifiers, field values and arbitrary exception messages are not copied from console output into this file. Console diagnostics remain separate and may reveal source names or error details; treat terminal transcripts as private. Logging starts after successful argument parsing, not for `--help` or argparse usage errors.
-
-## Patient filename grouping
-
-### Default `ref` policy
-
-The default CSV inventory and shared patient-file grouping policy is `ref`, defined in `src/utils/patient_files.py`:
-
-```text
-ref_<patient-id>[_<file-part>].csv
-```
-
-Square brackets indicate an optional suffix, not literal filename characters.
-
-| Filename | Filename family | Part |
-|---|---|---:|
-| `ref_13.csv` | `ref_13` | 0 |
-| `ref_13_1.csv` | `ref_13` | 1 |
-| `ref_13_2.csv` | `ref_13` | 2 |
-| `ref_13_10.csv` | `ref_13` | 10 |
-| `ref_13_100.csv` | `ref_13` | 100 |
-| `ref_14.csv` | `ref_14` | 0 |
-| `ref_0013.csv` | `ref_0013` | 0 |
-
-The prefix `ref_` is case-sensitive; the `.csv` extension is case-insensitive. Patient IDs contain ASCII letters, digits or hyphens, but not underscores. Identifier spelling and leading zeros are preserved. An unsuffixed file is part `0`; explicit part numbers must be positive ASCII integers without leading zeros. There is no 99-part limit under `ref`.
-
-Grouping is deterministic, independent of sibling or base-file availability. Missing base and intermediate parts are permitted. Invalid filenames (for example `ref_13_01.csv`, `ref_13_0.csv`, `ref_13_part1.csv`, `ref 13.csv` or `ref.csv`) raise an error under `ref`. Keep unrelated CSV files outside the selected input directories.
-
-Families are scoped to their containing directory; identical identifiers in different directories are not merged. The returned family retains the `ref_` prefix.
-
-Files within a family are processed in numerical part order (`0`, `1`, `2`, `10`, `100`), rather than lexicographical order. This applies to `group_patient_files()`, the header inventory and selected-field observation exports through the CLI. Logical record order within each file is preserved. File-part order is not proof of clinical chronological order; use timestamps for that purpose.
-
-The default can be specified explicitly:
-
-```bash
-uv run python -m src.cli csv-header --input path/to/exports --grouping ref
-```
-
-### Legacy policies
-
-| Policy | Behaviour |
-|---|---|
-| `ref` | Default deterministic filename convention described above. |
-| `conservative` | Recognises explicit `_partN` or `_part_N` shards only. Bare numeric suffixes remain literal. |
-| `numbered` | Also recognises unpadded `_1` through `_99` when a base file exists or at least two eligible numbered siblings share the base. |
-
-Both legacy policies preserve the spelling of explicit part numbers, including padding. Explicit markers are case-sensitive. Nested explicit bases are reserved longest-first without recursively flattening different families. Legacy groups retain lexicographical file ordering. Under `conservative`, `ref_13.csv` and `ref_13_1.csv` remain separate families.
-
-Select legacy policies only when appropriate for a confirmed alternative export convention:
-
-```bash
-uv run python -m src.cli csv-header --input path/to/exports --grouping conservative
-uv run python -m src.cli csv-header --input path/to/exports --grouping numbered
-```
-
-The `numbered` policy retains sibling/base-file inference and can conflate identifiers if used for the wrong convention.
-
-### Downstream configuration
-
-Use the same intended policy throughout inventory and parameter extraction. The target extraction INI setting is:
-
-```ini
-[settings]
-file_grouping = ref
-```
-
-Before using this setting, verify that the extraction configuration parser accepts `ref` and forwards it to the shared grouping utility. Existing configuration values explicitly selecting a legacy policy do not automatically change. The updated CSV inventory files do not themselves migrate downstream configuration parsers.
-
-For direct Python calls to `write_field_reports()`, pass `grouping="ref"` to apply filename validation and numerical family ordering. Omitting that optional argument retains the general field-reader API's filename-independent discovery order.
-
-Do not silently rename raw files to force grouping.
-
-The previously reported **480 filename families is provisional**, not a verified patient denominator. No new cohort count is claimed here. Regenerate reports for explicitly chosen inputs and reconcile the result with an authoritative identity/admission mapping. Use a fresh output directory when changing grouping policy so prior extraction/model artifacts are not mistaken for the new population.
-
-## Header-only command
-
-```bash
-uv run python -m src.cli csv-header \
-  --input path/to/exports \
-  --output-dir results/csv_header
-```
-
-The default grouping policy is `ref`; `--grouping ref` may be added explicitly. Without field selections or `--event-reports`, only bounded first logical records are inspected. Quoted newlines in headers and tab-separated headers containing commas are supported. Data rows are not scanned. The default outputs are:
-
-- `header_inventory.csv`: source input, relative filename, convention-based family/part, one-based column position and exact header.
-- `header_summary.md`: files, filename-family counts, ordered schemas, header presence and the existing Epic-class index. Other vendors' headers remain in the inventory; no clinical timing is inferred.
-
-Legacy hardcoded event scans are no longer automatic. `--event-reports` explicitly requests the older Epic event/patient report files and reads rows; prefer the general field selector below for new work.
-
-## Selected fields: CSV reports and individual Markdown summaries
-
-```bash
-uv run python -m src.cli csv-header \
-  --input path/to/exports \
-  --output-dir results/csv_header \
-  --field epic.EVENTS.EVENT \
-  --field epic.INGREEP.AN_PROC_NAME
-```
-
-`--fields` is an alias and accepts several names. Matching is literal and case-sensitive, without vendor restrictions or numeric/category coercion. Blank field selections and duplicate requested names are rejected; duplicate source-column names are retained as separate positions. Quote field names containing spaces. A requested field that is absent from all inputs still receives a Markdown summary and a row in `field_summary.csv`.
-
-In addition to the header reports, explicit selections write:
-
-| File | Contents |
-|---|---|
-| `field_summary.csv` | Per requested field: files with/without the header, column occurrences, observation slots, empty cells, unavailable short-row cells, distinct values. |
-| `field_values.csv` | **Every** distinct literal value, its occurrence count and distinct CSV-file count. No top-N truncation. |
-| `field_observations.csv` | **Every** selected observation slot, including duplicates, with input ordinal, relative filename, one-based data-record ordinal, column position, field, literal value and `cell_present`. |
-| `field_<source-field>_summary.md` | One individual Markdown summary per requested field: availability, cell counts and the complete distinct-value frequency table. |
-
-For the two fields in the example, the output directory contains:
-
-```text
-results/csv_header/
-├── header_inventory.csv
-├── header_summary.md
-├── field_summary.csv
-├── field_values.csv
-├── field_observations.csv
-├── field_epic.EVENTS.EVENT_summary.md
-└── field_epic.INGREEP.AN_PROC_NAME_summary.md
-```
-
-### Individual Markdown summaries
-
-Each selected field receives its own Markdown report automatically; no additional flag, parameter definition or vendor-specific list is required.
-
-The overview includes files scanned, files with/without the field, matching column positions, observation slots, present/nonempty/empty cells, unavailable cells, and distinct present/nonempty values.
-
-The distinct-value table contains **every present literal value**, its occurrence count, distinct CSV-file count, and percentage share of present cells. Values are ordered by decreasing occurrence count, with literal value order breaking ties. Empty strings are included in the denominator; unavailable cells are excluded. Percentages are rounded to two decimal places. Counts refer to cells and files, not unique patients.
-
-Values are quoted and escaped for display. A field without present values receives an explicit empty-result message.
-
-Ordinary safe field names appear directly in `field_<source-field>_summary.md`. Other names (including names with spaces, unsupported characters, excessive length or case-insensitive conflicts within a selection) use a sanitized stem and a hash suffix. The original source field is retained inside the report. The generated filenames are listed in `header_summary.md`.
-
-The Markdown reports reuse the statistics collected during CSV processing, with no additional data scan per report. High-cardinality fields may produce large reports.
-
-### Literal values and missing cells
-
-
-An absent column contributes to `files_without_field`, not a fabricated observation. A short row has `cell_present=false`; a present empty string has `cell_present=true` and contributes to empty-value counts. Whitespace, case, `NA`, `nan`, numeric-looking codes and formula-looking strings remain literal. Nonempty means the string is not exactly empty; missing-value tokens and whitespace-only strings are not interpreted as clinical missingness. Distinct-value counts include present empty strings but exclude unavailable cells. Record ordinals count logical CSV records, not physical lines or patients.
-
-Rows stream into the full observation export; frequency bookkeeping scales with distinct field/value and field/value/file combinations. Encoding is UTF-8/BOM by default, with a streaming UTF-8 validation pass and CP1252 fallback, including non-UTF-8 values late in a file. This extra pass is used only for explicitly selected data fields; header-only mode still reads no data records. Mixed encodings within one file are not supported.
-
-**Privacy:** all CSV and Markdown outputs are deliberately unsuppressed local inventories, unlike aggregate model cohort reports. Filenames and selected values may identify patients or contain clinical details. Individual field summaries omit dedicated patient filenames, but literal values may still identify patients. Keep all reports private and outside Git; apply your approved retention/access policy. CSV quoting does not neutralize spreadsheet formulas: do not open untrusted raw-value exports in a spreadsheet that executes formulas. Literal preservation is intentional.
-
-## Optional legacy event reports
-
-Use `--event-reports` when the specialised patient-family event inventory is needed. It can be combined with any general field selection.
-
-```bash
-uv run python -m src.cli csv-header \\
-  --input path/to/exports \\
-  --output-dir results/csv_header \\
-  --fields epic.EVENTS.EVENT epic.INGREEP.AN_PROC_NAME \\
-  --event-reports
-```
-
-This adds `event_values.csv`, `event_values_summary.md` and `patient_events.csv`. The legacy reader recognises `epic.EVENTS.EVENT` and `epic.EVENT.name` using normalised field-name matching. It strips surrounding whitespace from values and excludes recognised missing tokens (empty, `na`, `n/a`, `null`, `none`, `nan`), unlike the general field inventory.
-
-Patient-level counts use the selected filename grouping policy; duplicate family identifiers across directories cause the legacy event report to raise an error rather than merge records. The legacy reader does not guarantee independent handling of duplicate source-column names and uses sample-based encoding/dialect detection.
-
-General selected-field reports are preferred for exact-value inspection. The specialised event reports are intended for nonmissing event counts and filename-family aggregation. Neither infers clinical phases.
-
-## Optional XML pipeline step
-
-Once the XML schema and pipeline parser support `ref`, place `csvHeader` first within `preprocessing`:
-
-```xml
-<preprocessing>
-  <csvHeader run="false" outputDir="../results/csv_header"
-             grouping="ref">
-    <input>../data/exports</input>
-    <field>epic.EVENTS.EVENT</field>
-    <field>epic.INGREEP.AN_PROC_NAME</field>
-  </csvHeader>
-  <!-- extraction, plotting and inputsModel follow, if configured -->
-</preprocessing>
-```
-
-Set `run="true"` to execute it. Omit all `field` entries for header-only inspection, provided legacy event reports are not enabled. Each field entry produces an individual Markdown summary when the pipeline invokes the updated CSV header runner with the selected fields. Paths are relative to the XML file; the stage has independent inputs/output and does not require extraction or model execution. An omitted or disabled step does not read its inputs or create reports. Verify that `config/pipeline.xsd`, `config/pipeline.example.xml` and the pipeline configuration parser accept `ref` alongside the two legacy policies, use the intended default, and forward the grouping and field selections to the runner. These files were not included in the CSV inventory update. Existing local/active XML files are not automatically rewritten or enabled.
-
-Whitespace inside `<field>` is literal, including leading and trailing spaces; keep names inline unless that whitespace is part of the actual header. The schema should preserve these strings rather than normalizing them as tokens; verify that behaviour in the installed schema and parser.
-
-## Report publication and input protection
-
-All report targets, including dynamically named field Markdown reports, are preflighted for input collisions (including hardlinks) and symbolic-link destinations. CLI report generation is staged before publishing, so a parsing failure preserves the previous reports. Publication replaces files individually: use a trusted, single-writer output directory; there is no cross-process lock or whole-report-set transaction guarantee. Header-only reruns retain old value reports unchanged. The summary explicitly notes when selected-field reports were not refreshed and lists the files generated by the current invocation. Selecting fewer fields does not delete previously generated Markdown reports; use fresh output directories to avoid confusing old and new results.
-
-Explicit inputs within the report output directory are refused before automatic output-directory exclusion can hide them. A parent input directory may contain the output subdirectory for normal reruns, but do not separately name files/directories from that output subtree as inputs. This prevents an explicitly supplied input from being overwritten as a generated report.
+Starts, completions, failures and interruptions share an invocation ID; nested calls reuse it. Old history, including JSON lines, stays intact. Only allowlisted structural metadata is persisted—not source paths, filenames, identifiers, raw values or arbitrary exception messages. Console diagnostics **can contain sensitive details**. An unwritable log warns without replacing the original result.

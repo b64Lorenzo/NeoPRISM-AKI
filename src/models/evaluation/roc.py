@@ -7,6 +7,9 @@ from pathlib import Path
 
 
 def _curve(y_true, scores, positive_label):
+    """Return tie-grouped empirical ROC coordinates and trapezoidal AUC for one positive
+    label, or None without both positive and negative examples.
+    """
     positive = [value == positive_label for value in y_true]
     positives = sum(positive)
     negatives = len(y_true) - positives
@@ -39,7 +42,7 @@ def _curve(y_true, scores, positive_label):
 
 
 def compute_roc(y_true, scores, *, labels, score_kind="decision_score", score_labels=None):
-    """Compute binary ROC or macro one-vs-rest ROC from validation scores."""
+    """Validate validation labels/scores and return binary or macro one-vs-rest ROC curves and AUCs."""
     labels = list(labels)
     if score_kind not in {"probability", "decision_score"}:
         raise ValueError("score_kind must be probability or decision_score")
@@ -132,6 +135,9 @@ def compute_roc(y_true, scores, *, labels, score_kind="decision_score", score_la
 
 
 def _display_name(label, names):
+    """Choose a supplied descriptive label, fall back to Stage 0-3 for integer stages,
+    otherwise use the label text.
+    """
     if label in names and names[label] != str(label):
         return names[label]
     if isinstance(label, int) and 0 <= label <= 3:
@@ -140,7 +146,7 @@ def _display_name(label, names):
 
 
 def write_roc_html(path, roc, *, labels, label_names=None):
-    """Write an accessible static ROC plot for a computed ROC result."""
+    """Write an accessible static SVG ROC report for roc at path, naming curves from labels and optional label_names."""
     labels = list(labels)
     names = {label: str(name) for label, name in zip(labels, label_names or [])}
     colors = ["#4e9bff", "#e57c59", "#56bd8b", "#c08df2", "#e2bc57", "#56c9c9"]

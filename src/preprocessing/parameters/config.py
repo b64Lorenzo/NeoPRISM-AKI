@@ -25,11 +25,14 @@ TYPES = {
 
 
 def _items(value: str) -> tuple[str, ...]:
+    """Split configured comma-separated INI values into nonempty items in source order."""
     return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
 @dataclass(frozen=True)
 class Parameter:
+    """One typed source or derived parameter, its phases and method-owned options."""
+
     id: str
     phases: tuple[str, ...]
     source_fields: tuple[str, ...]
@@ -37,10 +40,6 @@ class Parameter:
     unit: str
     timed: bool
     derive: str = "none"
-    weight_parameter_id: str = "weight"
-    height_parameter_id: str = "height"
-    weight_unit: str = "kg"
-    height_unit: str = "cm"
     derive_options: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -51,12 +50,16 @@ class Parameter:
 
 @dataclass(frozen=True)
 class Boundary:
+    """Source columns and phrases used to recognize one timeline boundary."""
+
     fields: tuple[str, ...]
     phrases: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class ExtractionConfig:
+    """Validated parameters, missing tokens, boundary rules and extraction policies."""
+
     parameters: tuple[Parameter, ...]
     missing_tokens: frozenset[str]
     strict_columns: bool
@@ -69,6 +72,7 @@ class ExtractionConfig:
 
 
 def load_config(path: str | Path) -> ExtractionConfig:
+    """Read and validate typed phase, parameter and boundary settings without reading clinical input rows."""
     path = Path(path)
 
     if not path.is_file():
@@ -107,6 +111,7 @@ def load_config(path: str | Path) -> ExtractionConfig:
     )
 
     def choice(name: str, values: tuple[str, ...], default: str) -> str:
+        """Normalize a structural choice and reject values outside its allowlist."""
         value = parser.get("settings", name, fallback=default).strip().casefold()
         if value not in values:
             raise ValueError(f"{name} must be one of {', '.join(values)}")
@@ -138,10 +143,7 @@ def load_config(path: str | Path) -> ExtractionConfig:
         section = f"boundary.{name}"
 
         if section not in parser:
-            boundaries[name] = (
-                Boundary(("epic.EVENTS.EVENT",), (name.replace("_", " "),))
-                if name.startswith("admission_") else Boundary((), ())
-            )
+            boundaries[name] = Boundary((), ())
             continue
 
         fields = _items(parser.get(section, "fields"))
@@ -244,33 +246,6 @@ def load_config(path: str | Path) -> ExtractionConfig:
                 "only for preoperative parameters"
             )
 
-        weight_id = parser.get(
-            section, "weight_parameter_id", fallback="weight"
-        ).strip()
-        height_id = parser.get(
-            section, "height_parameter_id", fallback="height"
-        ).strip()
-        weight_unit = (
-            parser.get(section, "weight_unit", fallback="kg").strip().casefold()
-        )
-        height_unit = (
-            parser.get(section, "height_unit", fallback="cm").strip().casefold()
-        )
-        if derive == "bmi":
-            if kind != "numeric" or timed or ordered_phases != ("preoperative",):
-                raise ValueError(
-                    f"{identifier}: BMI must be numeric, untimed, preoperative"
-                )
-            if weight_unit not in {"kg", "g", "lb"} or height_unit not in {
-                "m",
-                "cm",
-                "in",
-            }:
-                raise ValueError(f"{identifier}: unsupported BMI input units")
-            if not weight_id or not height_id or weight_id == height_id:
-                raise ValueError(
-                    f"{identifier}: BMI requires distinct weight/height parameter IDs"
-                )
         if ordered_phases == ("unphased",) and derive != "none":
             raise ValueError(
                 f"{identifier}: derivations require an explicit clinical phase"
@@ -288,10 +263,6 @@ def load_config(path: str | Path) -> ExtractionConfig:
                 ).strip(),
                 timed=timed,
                 derive=derive,
-                weight_parameter_id=weight_id,
-                height_parameter_id=height_id,
-                weight_unit=weight_unit,
-                height_unit=height_unit,
                 derive_options=tuple(
                     (k, v.strip())
                     for k, v in parser.items(section)
@@ -312,33 +283,10 @@ def load_config(path: str | Path) -> ExtractionConfig:
                 raise ValueError(f"Missing or empty [boundary.{name}]")
 
     by_id = {parameter.id: parameter for parameter in parameters}
+    from src.preprocessing.parameters.derivation import validate_derivation
+
     for parameter in parameters:
-        if parameter.derive == "bmi":
-            for dep in (parameter.weight_parameter_id, parameter.height_parameter_id):
-                if dep not in by_id:
-                    raise ValueError(
-                        f"{parameter.id}: missing configured dependency {dep!r}"
-                    )
-                source = by_id[dep]
-                if source.type != "numeric" or source.phases != ("preoperative",):
-                    raise ValueError(
-                        f"{parameter.id}: dependency {dep!r} must be preoperative numeric"
-                    )
-            if parameter.id in (
-                parameter.weight_parameter_id,
-                parameter.height_parameter_id,
-            ):
-                raise ValueError(f"{parameter.id}: BMI cannot depend on itself")
-    for parameter in parameters:
-        if parameter.derive == "operation_duration":
-            if (
-                parameter.phases != ("intraoperative",)
-                or parameter.type != "numeric"
-                or parameter.timed
-            ):
-                raise ValueError(
-                    f"{parameter.id}: operation_duration requires intraoperative, numeric, timed=false"
-                )
+        validate_derivation(parameter, by_id)
     return ExtractionConfig(
         parameters=tuple(parameters),
         missing_tokens=missing,

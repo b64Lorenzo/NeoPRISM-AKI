@@ -26,14 +26,22 @@ PHASE_COLOR = {"preoperative": "#62a1f3", "intraoperative": "#f3ad49",
 
 
 def _cell(value: object) -> str:
+    """Convert a value to HTML-safe text, including escaping attribute quote characters.
+    """
     return escape(str(value), quote=True)
 
 
 def _minute(value: float | None) -> str:
+    """Format elapsed minutes to two decimal places, or mark a missing boundary
+    unavailable.
+    """
     return f"{value:,.2f} min" if value is not None else "Unavailable"
 
 
 def _safe_filename(patient: str) -> str:
+    """Sanitize a patient ID to a nonempty filename stem; reject IDs with no usable
+    characters.
+    """
     filename = re.sub(r"[^A-Za-z0-9_.-]", "_", patient).strip("._")
     if not filename or filename in {".", ".."}:
         raise ValueError(f"Invalid patient ID: {patient!r}")
@@ -41,6 +49,9 @@ def _safe_filename(patient: str) -> str:
 
 
 def _table(rows: list[Observation], catalog: dict[str, ParameterInfo]) -> str:
+    """Render time-ordered observations as escaped HTML with operation IDs, units and
+    provenance, or an empty-state message.
+    """
     if not rows:
         return '<p class="muted">No extracted observations available.</p>'
     out = ['<div class="scroll"><table><thead><tr><th>Time (min)</th><th>Operation</th><th>Parameter</th>'
@@ -60,6 +71,9 @@ def _table(rows: list[Observation], catalog: dict[str, ParameterInfo]) -> str:
 
 
 def _event_table(events: list[Observation]) -> str:
+    """Render event observations in supplied order as escaped HTML with relative times,
+    operation IDs and phases.
+    """
     if not events:
         return '<p class="muted">No timestamped Epic events were exported for this patient.</p>'
     out = ['<div class="scroll"><table><thead><tr><th>Time (min)</th><th>Operation</th>'
@@ -169,7 +183,7 @@ def generate_patient_dashboards(
     events: dict[str, list[Observation]] | None = None,
     operation_windows: dict[str, tuple[OperationWindow, ...]] | None = None,
 ) -> int:
-    """Generate a separate patient-only HTML file with operation-aware segments."""
+    """Write one operation-aware, single-patient HTML dashboard per patient and return the number written."""
     output_dir.mkdir(parents=True, exist_ok=True)
     grouped: dict[str, list[Observation]] = defaultdict(list)
     for row in observations:

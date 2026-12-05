@@ -1,95 +1,80 @@
-# Configurable AKI labeling — neonatal KDIGO research protocol
+# AKI labels and recorded outcomes
 
-## Source and interpretation
+**Research-only.** Software does not clinically adjudicate outcomes; external labels are supplied adjudications.
 
-Zappitelli M et al., *Developing a neonatal acute kidney injury research definition: a report from the NIDDK neonatal AKI workshop*, Pediatric Research 82 (2017), 569–573, doi:10.1038/pr.2017.136, Table 1, p. 571. This paper **discusses proposed research modifications**, not a fully validated postoperative 72-hour algorithm. The example 72-hour window is a project-specific choice, not a time window prescribed by this paper.
+- Definitions follow the project paper, §3.2, eqs. (4)–(9), pp. 16–18. Its 72 hours after live completion is one candidate study design, distinct from KDIGO criterion-specific intervals—not a validated project protocol.
+- NIDDK source: Zappitelli et al., *Developing a neonatal acute kidney injury research definition: a report from the NIDDK neonatal AKI workshop*, *Pediatric Research* 82 (2017), 569–573, Table 1, p. 571, [doi:10.1038/pr.2017.136](https://doi.org/10.1038/pr.2017.136). This workshop report does not validate the project's configurable postoperative window.
 
-The serum-creatinine thresholds implemented in `clinical_labels.py` are:
+## Targets and coding
 
-| Stage | Research serum-creatinine criterion |
+| Field | Values | Meaning |
+|---|---|---|
+| `B_i` | `0`, `1`, blank | Recorded renal bit: no AKI / AKI / unknown |
+| `D_i` | `0`, `1`, blank | Recorded mortality bit: no death in horizon / death in horizon / unknown |
+| `G_i` | `0`, `1`, blank | Recorded favourable-outcome bit |
+| `aki_label` | `-1`, `+1`, blank | Signed `B_i`: No AKI / AKI / unknown |
+| `mortality_label` | `-1`, `+1`, blank | Signed `D_i`: No mortality / mortality / unknown |
+| `favourable_label` | `-1`, `+1`, blank | Signed `G_i`: unfavourable / favourable / unknown |
+| `aki_stage` | `0`–`3`, blank | Ordinal maximum stage / unknown; separate from `B_i` |
+
+Recorded bits are not probabilities. Signed model columns map bit `0 → -1`, bit `1 → +1`; unknown stays blank. Model targets are the signed `*_label` fields and `aki_stage`, not the raw `B_i`/`D_i`/`G_i` columns.
+
+- `B_i = 1` when qualifying postoperative AKI is established, even if maximum severity is unknown.
+- `B_i = 0` only when adequate evidence establishes no AKI. For creatinine-derived labels this requires reviewed negative-coverage evidence; external labels are treated as supplied adjudications, not independently verified by the software.
+- `D_i = 1` for verified death in the inclusive indexed-operation window `[operation_start, operation_end + mortality_window]`; reviewed intraoperative death also gives `1` when a horizon is configured.
+- `D_i = 0` only when survival is verified through that deadline. Otherwise `D_i` is unknown.
+- `G_i = 0` if `B_i = 1` or `D_i = 1`; `G_i = 1` only if both are `0`; otherwise it is unknown. A known adverse bit can therefore determine `G_i` while the other bit is unknown.
+
+Favourability means survival without postoperative AKI under the configured horizons; it does not mean absence of all surgical complications. For an operation-indexed target, intraoperative death makes that operation's postoperative renal target non-assessable. Patient-only external labels remain patient-level and are not copied to episodes; their renal target is non-assessable when every indexed operation is classified as an intraoperative death. Later death does not erase established AKI.
+
+## Creatinine-only assessment
+
+Automatic assessment uses serum creatinine only. It does not implement urine-output/anuria or renal-replacement-therapy criteria, gestational/maternal adjustments, or the KDIGO 7-day relative-rise criterion. It checks the supplied follow-up endpoint against the configured observation window, but cannot verify that clinical records are complete.
+
+For live-completed operations, eligible samples begin at operation end and stop at the renal horizon, reliable-follow-up endpoint, and any exclusive postoperative cap, explicit transition or verified death. An observed trigger can establish `B_i = 1` before maximum severity or full follow-up is known. `B_i = 0` requires reviewed adequate negative evidence and reliable follow-up through the effective endpoint: the earlier of the configured renal horizon and any applicable cap or death. Shorter follow-up leaves the negative target unknown. A submaximal `aki_stage` additionally requires maximum ascertainment through that endpoint; observed stage `3` establishes the maximum severity. The software validates timestamps and flags, not clinical completeness.
+
+A next operation's start is an exclusive observation boundary for the preceding operation, but an inferred start alone does not establish a verified negative-censoring endpoint. Without an explicit/verified transition or evidence through the configured renal horizon, negative `B_i` and submaximal stage remain unknown.
+
+The configured intraoperative-baseline option defaults to false. When enabled, eligible intraoperative values join the reference set, so an intraoperative-to-postoperative rise can satisfy the 48-hour absolute-rise trigger. With `previous_lowest`, earlier eligible postoperative values may also lower later reference values.
+
+| Stage | Implemented software trigger |
 |---|---|
-| 0 | No threshold met in observed values (creatinine-only provisional negative) |
-| 1 | At least 1.5 times baseline, or at least 0.3 mg/dL increase within 48h between *timed postoperative samples* |
-| 2 | At least 2 times baseline |
-| 3 | At least 3 times baseline, or at least 2.5 mg/dL for `neonatal_2017` profile |
+| 1 | At least `1.5×` the selected baseline, or a rise of at least `0.3 mg/dL` across eligible timed reference/postoperative observations no more than 48 hours apart; intraoperative references are included only when configured |
+| 2 | At least `2×` baseline |
+| 3 | At least `3×` the selected baseline, or an absolute value of `2.5 mg/dL` (`neonatal_2017`) / `4.0 mg/dL` (`kdigo_2012`); the absolute threshold can establish stage 3 without a selected baseline |
 
-The `kdigo_2012` profile uses 4.0 mg/dL instead of 2.5 mg/dL for the absolute stage-3 cutoff. The standard 7-day ratio and 48-hour absolute-change criteria are evaluated only within the configured observation window. The algorithm does **not** infer the 48-hour change from an undated preoperative sample.
+For automatic `aki_stage = 0`, at least one eligible postoperative sample and a valid selected reference are required; no trigger may be crossed, and adequate negative evidence, maximum ascertainment and reliable follow-up through the effective endpoint must be recorded. A qualifying `0.3 mg/dL` rise or absolute stage-3 threshold can establish `B_i = 1` without a ratio baseline. An observed positive trigger can establish `B_i = 1` while `aki_stage` remains unknown. Stage `3` establishes the maximum ordinal stage.
 
-**Not implemented as automatic criteria:** urine-output stages, anuria, renal replacement therapy, gestational-age-dependent adjustments, maternal creatinine considerations, and reliable assessment of observation completeness. These require validated longitudinal urine volume/weight and coverage data or external adjudication. Use `source = external` with `kind = kdigo_stage` to incorporate these criteria, or `external_override` if you explicitly accept creatinine-only fallback. Do not interpret provisional negatives as verified No AKI.
+Creatinine-based derivation requires explicit `creatinine_parameter_id`, `creatinine_unit`, `window_hours`, `threshold_profile`, and `baseline_strategy`; there are no defaults for these clinical assumptions. Supported input units are `umol/L` (converted by 88.4) and `mg/dL`. The implementation checks units only for positive, finite numeric creatinine observations used in derivation, not for every extracted row. Baselines are `preoperative_last`, `preoperative_min`, or `previous_lowest`; the latter can use earlier postoperative values. The code does not verify that source mappings, timing or clinical choices are appropriate.
 
-## Strategies
+A configurable 72-hour renal window is project behavior, **not validated by the cited NIDDK workshop report**. Review all mappings, criteria, coverage and follow-up with qualified clinicians; synthetic tests establish software behavior only.
 
-- `source = creatinine`: automatically derive a provisional stage from extracted `kreatinine` values. Does not need `data/labels/aki_labels.csv`.
-- `source = external`: read a reviewed CSV with `patient_id,aki_label` (`kind=binary`) or `patient_id,aki_stage` (`kind=kdigo_stage`).
-- `source = external_override`: use a nonempty reviewed label if present; otherwise use the creatinine-derived stage.
-- `source = consensus`: accept a label only if the external label and creatinine-derived binary result agree. This is a *selection strategy*, not an independent clinical consensus panel.
+## Mortality evidence
 
-`[labels] postoperative_mode` selects `last`, `each`, or `combined` after operation-specific evidence has been assessed. `last` selects the last detected operation and does not fall back when its assessment is unknown. `each` returns operation-keyed outcomes and requires an external `operation_id` column for external, override, or consensus sources. `combined` takes the highest separately assessed ordinal stage; missing required evidence keeps combined severity unknown unless a known stage 3 establishes the maximum. Binary classification is aggregated separately: it is determined when every operation has a binary label, or positive when stage 3 establishes the maximum; otherwise it remains unknown. Whenever operation-scoped outcomes are available, `operation_labels.csv` retains one row per patient-operation with its label, status, reason, selected mode, and highest observed stage.
+`[outcomes] mortality_window_hours` has **no default**. It must be finite and positive to derive `D_i`; without it, `D_i` remains unknown, even when evidence is present. Mortality and renal horizons are independent: the renal transition does not shorten the mortality window. `G_i` follows the rules above.
 
-An operation-aware external source uses `(patient_id, operation_id)` keys, for example:
+An optional `[outcomes] evidence_csv` contains reviewed, operation-keyed evidence on the shared extraction clock (minutes):
 
-```csv
-patient_id,operation_id,aki_stage
-ref_001,1,2
-ref_001,2,0
-```
+| Column | Meaning |
+|---|---|
+| `patient_id`, `operation_id` | Episode key; operation ID is a positive canonical integer |
+| `termination` | `live`, `intraoperative_death`, or `unknown` |
+| `renal_followup_end_minutes` | End of reliable renal follow-up |
+| `renal_negative_adequate` | `true`, `false`, or blank: reviewed adequacy for a negative renal classification |
+| `renal_maximum_ascertained` | `true`, `false`, or blank: whether maximum renal severity is known |
+| `verified_death_minutes` | Verified death time |
+| `survival_verified_through_minutes` | Last time survival is verified |
+| `provenance` | Required review/source note for each row |
 
-`operation_id` must exist in the authoritative `operations.csv`; duplicate patient/operation keys are rejected. Patient-only adjudications remain patient-level and are never copied to operations. Binary adjudications (`kind = binary`) have no ordinal `aki_stage`; a positive binary label is not converted into stage 1 or used in severity maxima.
+The CSV requires this exact unique schema. Non-finite times, contradictory claims, duplicate/unknown episode keys and missing provenance fail validation. A configured but missing file fails; an absent episode row means unknown, never negative. Evidence flags must be literal `true`, `false`, or blank.
 
-### Example INI
+## Sources and repeated operations
 
-```ini
-[paths]
-input_directory = results/parameters
-parameter_config = config/parameters.ini
-labels_csv = data/labels/aki_labels.csv
-output_directory = results/inputsModel
+- External AKI input accepts a signed binary label or an ordinal stage (`0`–`3`). A binary label does not invent an ordinal stage; a supplied stage maps to its binary AKI bit.
+- `last` selects the final operation result; an unknown episode result does not fall back to an earlier one. This does not select or rewrite a patient-only external adjudication.
+- `each` keeps operation-specific results and requires independent extraction views; external/override/consensus labels must include `operation_id`.
+- `combined` combines per-operation results after episode assessment: each binary bit is `1` if any episode is `1`, `0` only if every episode is `0`, and unknown otherwise. Maximum severity is known only if every episode is staged or an observed stage `3` establishes the maximum. `G_i` is then derived from the combined bits.
+- An external label file without `operation_id` contains patient-only adjudications. The configured source policy resolves them at patient level; they are never broadcast to episode rows, and `each` rejects this input shape. If every indexed operation is classified as an intraoperative death, the patient-level renal target is non-assessable.
+- `operation_labels.csv` retains episode targets and evidence as a sidecar, separate from the model matrix.
 
-[features]
-parameter_ids = preoperative/age, preoperative/sex, preoperative/bmi
-aggregation = patient_mean
-cutoff_minutes =
-
-[labels]
-source = creatinine
-kind = binary
-column = aki_label
-postoperative_mode = last
-
-[clinical_aki]
-creatinine_parameter_id = kreatinine
-creatinine_unit = umol/L
-baseline_strategy = preoperative_last
-window_hours = 72
-threshold_profile = neonatal_2017
-include_intraoperative_baseline = false
-```
-
-Use `preoperative_min` for the minimum timed preoperative creatinine; `preoperative_last` for the latest; `previous_lowest` uses the lowest earlier postoperative measurement (and preoperative baseline) for relative changes. All require a valid preoperative baseline in this implementation. **Baseline strategy should be chosen prospectively and justified by neonatal age and physiology.**
-
-`operations.csv` is authoritative for operation IDs and per-operation starts, ends, and postoperative caps. For each operation, postoperative creatinine samples are evaluated from its operation end through the configured horizon, but before its exclusive postoperative cap (explicit cap, known admission end, or next operation start). Without a completed operation end, a valid baseline, or postoperative samples in that operation's window, its label is **unknown**, never automatically stage 0 or No AKI.
-
-## Output
-
-For `last` or `combined`, `results/inputsModel/patients_labeled.csv` retains one row per patient, the selected features, and `aki_label`, `aki_stage`, `label_status`, and `label_reason`. Whenever operation-scoped outcomes are available, `results/inputsModel/operation_labels.csv` retains one row per `(patient_id, operation_id)`, including each operation's binary/stage label, status, reason, label source, selected postoperative mode, and highest observed stage. Patient-only adjudications are not copied into this sidecar.
-
-With `postoperative_mode = each`, set extraction to `[settings] operation_mode = independent` and `[settings] postoperative_mode = each`. The builder writes one patient-row table per operation under `results/inputsModel/operations/operation_NNN/`; it intentionally does not create one pooled patient table across operations. The same sidecar accompanies these per-operation tables when operation outcomes are available.
-
-The Rosenblatt trainer excludes these metadata columns from predictors; only configured phase/parameter feature columns are used. **Do not include postoperative creatinine as a predictor of postoperative creatinine-defined AKI.**
-
-## Commands
-
-```powershell
-uv run python -m src.cli parameters-extraction --input data/example.csv --config config/parameters.ini --output-dir results/parameters
-uv run python -m src.cli inputs-model --config config/inputsModel.example.ini
-uv run python -m src.cli inputs-model --config config/inputsModel.each.example.ini
-uv run python -m pytest -q tests src/models/rosenblatt_perceptron/tests src/tests
-```
-
-The `each` configuration writes only per-operation tables; it does not produce the pooled `patients_labeled.csv` path accepted by a single patient-level training invocation.
-
-If your extracted dataset lacks `kreatinine`, add the appropriate source field to `config/parameters.ini` and rerun extraction. If the parameter is named differently, set `creatinine_parameter_id` accordingly. If the source units differ, use a supported unit (`umol/L` or `mg/dL`) and verify the conversion against the raw dataset. **The module does not inspect per-row units:** the configuration must match the extracted values.
-
-### Clinical validation checklist
-
-Verify age/population suitability, unit correctness, timing and sample coverage, baseline selection, neonatal stage-3 cutoff, RRT/urine-output completeness, repeat operations, and the distinction between an observed negative and a fully adjudicated negative. Use external clinician-reviewed labels for primary clinical evaluation.
+See [model inputs](model-inputs-and-labels.md) for matrix columns and [classification](classification-models.md) for model target support. No output is a calibrated clinical risk or a validated clinical assessment.

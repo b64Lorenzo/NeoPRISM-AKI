@@ -22,6 +22,9 @@ from src.utils.logger import log, log_event, log_failure, run_context
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the root argument parser with preprocessing, model and XML pipeline
+    subcommands.
+    """
     parser = argparse.ArgumentParser(
         prog="pattern-recognition",
         description="AKI/KDIGO prediction pipeline.",
@@ -44,6 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse argv and run its command within a logged invocation; return the command
+    status, 130 on interruption or 2 for handled errors.
+    """
     parser = build_parser()
     args = parser.parse_args(argv)
 

@@ -1,4 +1,5 @@
 import csv
+import json
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,19 @@ def test_binary_labels_and_unknown():
     assert parse_label('3','kdigo_stage') == 1
     with pytest.raises(ValueError):
         parse_label('0','binary')
+
+
+def test_model_input_config_rejects_postoperative_predictors_without_cutoff(tmp_path):
+    path = tmp_path / 'config' / 'inputsModel.ini'
+    path.parent.mkdir()
+    path.write_text('''[features]
+parameter_ids = postoperative/weight
+[labels]
+source = external
+''', encoding='utf8')
+
+    with pytest.raises(ValueError, match='Postoperative features cannot be predictors'):
+        load_config(path)
 
 
 def test_inputs_builder_and_unknown_labels(tmp_path):
@@ -67,17 +81,31 @@ column = aki_label
             w.writerow(['','sex',sex,'','str','epic.sex'])
     config=load_config(root/'config/inputsModel.ini')
     result=build(config)
-    assert result['patients']==2
-    assert result['labeled_no_aki']==1
-    assert result['unlabeled_patients']==1
+    assert result['patients'] is None
+    assert result['labeled_no_aki'] is None
+    assert result['labeled_aki'] is None
+    assert result['unlabeled_patients'] is None
+    assert result['missing_by_feature'] == {
+        'preoperative/age': None,
+        'preoperative/sex': None,
+    }
+    summary = json.loads((root/'results/inputsModel/summary.json').read_text(encoding='utf8'))
+    assert summary == result
     with Path(result['input_file']).open(newline='') as f:
         rows=list(csv.DictReader(f))
     assert rows[0]['preoperative/age']=='5'
     assert rows[1]['aki_label']==''
     assert rows[0]['aki_evidence']=='scr'
     assert rows[1]['aki_evidence']=='unknown'
-    assert list(rows[0])==['patient_id','preoperative/age','preoperative/sex','aki_label','aki_stage','label_status','label_reason','aki_evidence']
+    assert list(rows[0])==[
+        'patient_id','preoperative/age','preoperative/sex',
+        'B_i','D_i','G_i','aki_label','mortality_label','favourable_label','aki_stage',
+        'aki_status','aki_reason','aki_stage_status','aki_stage_reason',
+        'mortality_status','mortality_reason','favourable_status','favourable_reason',
+        'label_status','label_reason','aki_evidence',
+    ]
+    Path(result['input_file']).unlink()
     result2=build(config,require_labels=False)
-    assert result2['patients']==2
+    assert result2['patients'] is None
     with Path(result2['input_file']).open(newline='', encoding='utf8') as stream:
         assert 'aki_label' not in next(csv.DictReader(stream))

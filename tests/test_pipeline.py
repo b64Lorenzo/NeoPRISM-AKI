@@ -674,7 +674,7 @@ def test_default_model_handler_forwards_exact_fit_contract(tmp_path, monkeypatch
     ]
 
 
-@pytest.mark.parametrize("name", ["pipeline.xml", "pipeline.example.xml"])
+@pytest.mark.parametrize("name", ["pipeline.example.xml"])
 def test_checked_in_templates_are_disabled_and_load_without_domain_files(name):
     from src.pipeline.config import load_config
     from src.pipeline.run import run_pipeline

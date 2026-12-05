@@ -15,6 +15,7 @@ from src.utils.logger import log
 def register_parser(
     commands: argparse._SubParsersAction,
 ) -> None:
+    """Register parameter extraction inputs, INI configuration and output directory."""
     parser = commands.add_parser(
         "parameters-extraction",
         help=(
@@ -49,6 +50,7 @@ def register_parser(
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run configured extraction, log aggregate structural counts and return CLI success."""
     log(
         "INFO",
         "parameters",

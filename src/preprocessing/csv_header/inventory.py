@@ -193,8 +193,9 @@ def write_csv_header_descriptions(
     """Generate header inventory and Markdown summary.
 
     Filename families are a convention, not a verified patient count.
-    The default ref policy uses ref_<patient-id>[_<file-part>].csv.
-    Legacy grouping policies are available explicitly.
+    The default ref policy uses ref_<patient-id>[_partN|_part_N].csv; bare
+    numeric suffixes remain part of the patient ID.
+    The ref policy is the only supported grouping; no legacy inference is used.
 
     Patient data rows are never loaded.
     """
@@ -443,7 +444,8 @@ def write_csv_header_descriptions(
         "",
         {
             "ref": (
-                "The `ref` policy recognizes `ref_<patient-id>[_<file-part>].csv`. "
+                "The `ref` policy recognizes `ref_<patient-id>[_partN|_part_N].csv`; "
+                "bare numeric suffixes remain part of the patient ID. "
                 "The base file is part 0; explicit parts are positive unpadded "
                 "integers. Missing parts are permitted. Families are scoped "
                 "to their directory and ordered numerically by part."

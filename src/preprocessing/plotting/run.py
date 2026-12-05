@@ -36,6 +36,8 @@ from src.utils.logger import log
 def register_parser(
     commands: argparse._SubParsersAction,
 ) -> None:
+    """Register the plotting subcommand with its INI configuration option and handler.
+    """
     parser = commands.add_parser(
         "plotting",
         help="Generate plots from extracted patient parameters.",
@@ -52,6 +54,9 @@ def register_parser(
 
 
 def run(args: argparse.Namespace) -> int:
+    """Load configured extraction data and parameter selections, write enabled HTML
+    charts and patient dashboards, log counts and return zero.
+    """
     config = load_plot_config(args.config)
 
     parameter_config = load_parameter_config(

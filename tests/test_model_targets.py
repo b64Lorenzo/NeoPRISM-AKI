@@ -1,0 +1,189 @@
+"""Synthetic contracts for independent recorded-outcome model targets."""
+
+import csv
+import json
+
+import pytest
+
+TARGET_CLASSES = {
+    "aki_label": (-1, 1),
+    "mortality_label": (-1, 1),
+    "favourable_label": (-1, 1),
+    "aki_stage": (0, 1, 2, 3),
+}
+OUTCOME_METADATA = (
+    "B_i", "D_i", "G_i", "aki_label", "mortality_label", "favourable_label",
+    "binary_label", "stage", "status", "reason",
+    "aki_stage", "label_status", "label_reason", "aki_label_status",
+    "aki_label_reason", "aki_stage_status", "aki_stage_reason", "mortality_status",
+    "mortality_reason", "favourable_status", "favourable_reason",
+    "mortality_label_status", "mortality_label_reason", "favourable_label_status",
+    "favourable_label_reason", "aki_evidence", "mortality_evidence", "favourable_evidence",
+    "operation_id", "highest_observed_stage", "operation_count", "assessed_operations",
+    "postoperative_mode", "death_time_minutes", "verified_death_minutes",
+    "outcome_evidence_provenance", "mortality_window_hours", "label_source",
+    "renal_followup_end_minutes", "survival_verified_through_minutes", "termination",
+    "provenance", "evidence", "renal_negative_adequate", "renal_maximum_ascertained",
+)
+
+
+def write_outcome_matrix(path):
+    fields = ["patient_id", "preoperative/x", *OUTCOME_METADATA]
+    rows = []
+    for index in range(16):
+        rows.append({
+            **dict.fromkeys(OUTCOME_METADATA, "recorded_evidence"),
+            "patient_id": f"synthetic_{index}",
+            "preoperative/x": str(index),
+            "aki_label": "-1" if index < 8 else "+1",
+            "mortality_label": "-1" if index < 8 else "+1",
+            "favourable_label": "+1" if index < 8 else "-1",
+            "aki_stage": str(index // 4),
+            "binary_label": "-1" if index < 8 else "+1",
+            "stage": str(index // 4),
+            "status": "determined",
+            "reason": "recorded_evidence",
+            "aki_evidence": "both",
+        })
+    rows.append({**rows[0], "patient_id": "renal_unknown", "aki_label": "NA", "aki_stage": "NA"})
+    rows.append({**rows[-2], "patient_id": "death_unknown", "mortality_label": "NA", "favourable_label": "NA"})
+    with path.open("w", newline="", encoding="utf8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    return rows
+
+
+def test_shared_target_registry_has_signed_binary_semantics():
+    from src.models import contracts
+
+    assert contracts.TARGETS == TARGET_CLASSES
+    assert contracts.BINARY_TARGETS == frozenset(TARGET_CLASSES) - {"aki_stage"}
+    for target in TARGET_CLASSES:
+        assert contracts.is_binary_target(target) is (target != "aki_stage")
+    assert contracts.TARGET_DISPLAY_NAMES["mortality_label"] == ("No mortality", "Mortality")
+    assert contracts.TARGET_DISPLAY_NAMES["favourable_label"] == ("Unfavourable", "Favourable")
+
+
+@pytest.mark.parametrize("target", TARGET_CLASSES)
+def test_automatic_features_omit_every_outcome_but_split_only_selected_unknown(tmp_path, target):
+    from src.models.data import read_matrix, split_rows
+
+    path = tmp_path / "matrix.csv"
+    write_outcome_matrix(path)
+    rows, features = read_matrix(path, target_column=target)
+    assert features == ["preoperative/x"]
+    training, validation, excluded = split_rows(rows, 0.75, 7, target_column=target)
+    assert excluded == 1
+    assert len(training) + len(validation) == 17
+    ids = {row["patient_id"] for row in training + validation}
+    assert ("renal_unknown" in ids) is (target not in {"aki_label", "aki_stage"})
+    assert ("death_unknown" in ids) is (target in {"aki_label", "aki_stage"})
+
+
+@pytest.mark.parametrize("column", OUTCOME_METADATA)
+def test_explicit_feature_selection_rejects_all_outcome_metadata(tmp_path, column):
+    from src.models.data import read_matrix
+
+    path = tmp_path / "matrix.csv"
+    write_outcome_matrix(path)
+    with pytest.raises(ValueError, match="predictor"):
+        read_matrix(path, features=[column])
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_postoperative_columns_are_rejected_not_silently_admitted(tmp_path, explicit):
+    from src.models.data import read_matrix
+
+    path = tmp_path / "matrix.csv"
+    path.write_text("patient_id,preoperative/x,postoperative/x,aki_label\na,1,2,-1\n", encoding="utf8")
+    with pytest.raises(ValueError, match="predictor"):
+        read_matrix(path, features=["postoperative/x"] if explicit else None)
+
+
+@pytest.mark.parametrize("model_type", [
+    "rosenblatt_perceptron", "logistic_regression", "multilayer_perceptron", "multi_output_perceptron",
+])
+@pytest.mark.parametrize("target", TARGET_CLASSES)
+def test_every_model_fits_roundtrips_and_reports_each_target(tmp_path, model_type, target):
+    import os
+
+    from src.models.classification import fit, load_artifact, predict_csv
+    from src.models.rosenblatt_perceptron.execution.predict import (
+        load_artifact as load_rosenblatt,
+    )
+
+    matrix = tmp_path / "matrix.csv"
+    rows = write_outcome_matrix(matrix)
+    output = tmp_path / "trained"
+    result = fit(matrix, output, model_type=model_type, target_column=target, epochs=2, seed=7)
+    artifact = json.loads((output / "model.json").read_text(encoding="utf8"))
+    split = json.loads((output / "split.json").read_text(encoding="utf8"))
+    assert artifact["target_column"] == target
+    assert artifact["target_semantics"]["labels"] == dict(zip(map(str, TARGET_CLASSES[target]), {
+        "aki_label": ("No AKI", "AKI"),
+        "mortality_label": ("No mortality", "Mortality"),
+        "favourable_label": ("Unfavourable", "Favourable"),
+        "aki_stage": ("Stage 0", "Stage 1", "Stage 2", "Stage 3"),
+    }[target]))
+    if target != "aki_stage":
+        assert artifact["target_semantics"]["positive_label"] == 1
+        assert artifact["target_semantics"]["positive_is_adverse"] is (target != "favourable_label")
+    assert artifact["transformer"]["features"] == ["preoperative/x"]
+    assert result["training"]["excluded_unlabeled"] is None
+    assert result["metrics"]["labels"] == list(TARGET_CLASSES[target])
+    assert result["metrics"]["roc"]["average"] == ("macro_ovr" if target == "aki_stage" else "binary")
+    assert result["training"]["training_patients"] is None
+    assert result["training"]["validation_patients"] is None
+    assert len(split["training_patient_ids"]) + len(split["validation_patient_ids"]) == 17
+    if model_type == "rosenblatt_perceptron":
+        _model, _transformer = load_rosenblatt(output / "model.json")
+        assert artifact["model_type"] == ("multiclass_rosenblatt_perceptron" if target == "aki_stage" else "binary_rosenblatt_perceptron")
+    else:
+        _model, _transformer, loaded_target = load_artifact(output / "model.json")
+        assert loaded_target == target
+        execution = result["training"]["execution"]
+        assert execution["backend"] == "ray"
+        assert execution["worker_pid"] != os.getpid()
+    summary = json.loads((output / "cohort_summary.json").read_text(encoding="utf8"))
+    assert summary[target]["known_label_patients"] is None
+    assert summary[target]["unknown_label_patients"] is None
+    labels = artifact["target_semantics"]["labels"]
+    expected_groups = [
+        labels[str(label)]
+        for label in TARGET_CLASSES[target]
+        if sum(
+            1 for row in rows
+            if row[target] not in {"", "NA"} and int(row[target]) == label
+        ) >= 5
+    ]
+    assert [group["name"] for group in summary[target]["groups"]] == expected_groups
+    assert all(group["patients"] is None for group in summary[target]["groups"])
+    assert all(set(group["features"]) == {"preoperative/x"} for group in summary[target]["groups"])
+    with (output / "validation/confusion_matrix.csv").open(newline="", encoding="utf8") as stream:
+        assert next(csv.reader(stream))[1:] == list(artifact["target_semantics"]["labels"].values())
+    novel = tmp_path / "novel.csv"
+    novel.write_text("patient_id,preoperative/x\nnew_synthetic,3\n", encoding="utf8")
+    assert predict_csv(output / "model.json", novel, tmp_path / "predictions.csv", expected_type=model_type) == 1
+    with (tmp_path / "predictions.csv").open(newline="", encoding="utf8") as stream:
+        predictions = list(csv.DictReader(stream))
+    assert len(predictions) == 1
+    assert int(predictions[0]["predicted_label"]) in TARGET_CLASSES[target]
+    assert not set(TARGET_CLASSES) & set(predictions[0])
+
+
+@pytest.mark.parametrize("target", TARGET_CLASSES)
+def test_legacy_reader_and_entrypoint_use_shared_target_contract(tmp_path, target):
+    from src.models.rosenblatt_perceptron.training import fit, read_matrix, split
+
+    matrix = tmp_path / "matrix.csv"
+    write_outcome_matrix(matrix)
+    rows, features = read_matrix(matrix, target_column=target)
+    assert features == ["preoperative/x"]
+    training, validation, excluded = split(rows, 0.75, 7, target_column=target)
+    assert excluded == 1
+    assert len(training) + len(validation) == 17
+    result = fit(matrix, tmp_path / "legacy", target_column=target, features=features, epochs=2)
+    artifact = json.loads((tmp_path / "legacy/model.json").read_text(encoding="utf8"))
+    assert artifact["target_column"] == target
+    assert result["metrics"]["labels"] == list(TARGET_CLASSES[target])

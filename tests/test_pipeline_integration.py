@@ -53,7 +53,7 @@ column = stage
         writer = csv.writer(stream)
         writer.writerow(["patient_id", "stage"])
         for index in range(16):
-            patient_id = f"syntheticA{index:02}"
+            patient_id = f"ref_syntheticA{index:02}"
             writer.writerow([patient_id, index // 4])
             (raw / f"{patient_id}.csv").write_text(
                 f"timestamp,event,age\n2026-01-01T09:00:00,,{index + 1}\n"
@@ -99,17 +99,16 @@ column = stage
     ]:
         directory = tmp_path / "models" / kind
         artifact = json.loads((directory / "model.json").read_text())
-        assert (
-            artifact["training"]["training_patients"]
-            + artifact["training"]["validation_patients"]
-            == 16
-        )
+        assert artifact["training"]["training_patients"] is None
+        assert artifact["training"]["validation_patients"] is None
         assert artifact["transformer"]["features"] == ["preoperative/age"]
         metrics = json.loads((directory / "validation/metrics.json").read_text())
         assert metrics["labels"] == ([0, 1, 2, 3] if target == "aki_stage" else [-1, 1])
-        assert (
-            sum(map(sum, metrics["confusion_matrix"]))
-            == artifact["training"]["validation_patients"]
+        assert metrics["privacy_suppressed"] is True
+        assert all(
+            value is None
+            for row in metrics["confusion_matrix"]
+            for value in row
         )
         assert (directory / "validation/confusion_matrix.html").is_file()
 

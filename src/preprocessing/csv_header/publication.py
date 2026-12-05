@@ -9,7 +9,7 @@ from src.utils.patient_files import discover_csv_files
 def discover_report_inputs(
     inputs: Iterable[str | Path], output_directory: str | Path
 ) -> list[Path]:
-    """Reject explicit inputs that automatic report exclusion would hide."""
+    """Return discovered CSV inputs after rejecting paths overlapping the report output directory."""
     output = Path(output_directory).resolve()
     sources = tuple(Path(item).resolve() for item in inputs)
     if any(source == output or output in source.parents for source in sources):
@@ -20,6 +20,9 @@ def discover_report_inputs(
 def validate_report_targets(
     targets: Iterable[str | Path], inputs: Iterable[Path]
 ) -> tuple[Path, ...]:
+    """Return resolved output paths after rejecting symlinks, invalid file locations,
+    duplicate targets and aliases of CSV inputs.
+    """
     sources = tuple(inputs)
     checked: list[Path] = []
     for item in targets:

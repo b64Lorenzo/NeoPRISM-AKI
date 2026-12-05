@@ -2,16 +2,19 @@
 
 import json
 
+from src.models.contracts import TARGETS
 from src.models.data import EVIDENCE_FILTERS
 from src.models.rosenblatt_perceptron.execution.predict import predict_csv
 from src.models.rosenblatt_perceptron.training import fit
 
 
 def train_command(args):
+    """Train the configured Rosenblatt model, print its JSON result and return success."""
     result = fit(
         args.input,
         args.output,
         target_column=args.target_column,
+        features=args.features,
         train_fraction=args.train_fraction,
         seed=args.seed,
         epochs=args.max_epochs,
@@ -24,24 +27,27 @@ def train_command(args):
 
 
 def predict_command(args):
+    """Write predictions from a saved Rosenblatt artifact and return CLI success."""
     count = predict_csv(args.model, args.input, args.output)
     print(f"Wrote {count} predictions to {args.output}")
     return 0
 
 
 def register_parser(subparsers):
+    """Register the binary/multiclass Rosenblatt training and frozen-model prediction commands."""
     t = subparsers.add_parser(
-        "rosenblatt-train", help="Train/evaluate the Rosenblatt AKI classifier"
+        "rosenblatt-train", help="Train/evaluate a Rosenblatt outcome classifier"
     )
     t.add_argument("--input", default="results/inputsModel/patients_labeled.csv")
     t.add_argument("--output", default="results/models/rosenblatt_perceptron")
     t.add_argument("--train-fraction", type=float, default=0.8)
     t.add_argument(
         "--target-column",
-        choices=["aki_label", "aki_stage"],
+        choices=tuple(TARGETS),
         default="aki_label",
         help="Target; aki_stage uses one-vs-rest Rosenblatt scores",
     )
+    t.add_argument("--features", nargs="+", help="Explicit feature columns, in model order")
     t.add_argument(
         "--seed",
         type=int,

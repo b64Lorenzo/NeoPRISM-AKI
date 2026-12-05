@@ -5,6 +5,7 @@ from pathlib import Path
 UNKNOWN={'','unknown','undetermined','na','n/a','none','null','?'}
 
 def parse_label(raw: str, kind: str) -> int | None:
+    """Map a raw binary or KDIGO value to its signed target."""
     value=raw.strip().casefold()
     if value in UNKNOWN:
         return None
@@ -20,6 +21,7 @@ def parse_label(raw: str, kind: str) -> int | None:
     raise ValueError(f'Unknown label kind: {kind}')
 
 def read_labels(path: Path, column: str, kind: str) -> dict[str,int|None]:
+    """Read unique patient labels from a CSV using the requested column and kind."""
     if not path.exists():
         raise FileNotFoundError(f'Label CSV not found: {path}. Adjudicate labels before training.')
     result={}

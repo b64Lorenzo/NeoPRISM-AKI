@@ -58,7 +58,7 @@ def test_explicit_input_under_report_root_is_never_silently_overwritten(
 def make_xml(tmp_path, fields):
     path = tmp_path / "pipeline.xml"
     path.write_text(
-        '<pipelineConfiguration><preprocessing><csvHeader run="true" outputDir="reports"><input>raw.csv</input>'
+        '<pipelineConfiguration><preprocessing><csvHeader run="true" outputDir="reports"><input>ref_raw.csv</input>'
         + fields
         + "</csvHeader></preprocessing></pipelineConfiguration>",
         encoding="utf8",
@@ -70,7 +70,7 @@ def test_xml_selected_field_whitespace_is_literal(tmp_path, monkeypatch):
     from src.pipeline.config import load_config
 
     monkeypatch.setattr(logger, "LOG_FILE", tmp_path / "pipeline.log")
-    (tmp_path / "raw.csv").write_text(
+    (tmp_path / "ref_raw.csv").write_text(
         "chosen, chosen \nwrong-column,right-column\n", encoding="utf8"
     )
     path = make_xml(tmp_path, "<field> chosen </field>")
@@ -107,7 +107,7 @@ def test_ini_parser_errors_have_a_terminal_command_failure(
     monkeypatch.setattr(logger, "LOG_FILE", sink)
     bad_ini = tmp_path / "private-synthetic-config.ini"
     bad_ini.write_text("[settings]\n[settings]\n", encoding="utf8")
-    source = tmp_path / "raw.csv"
+    source = tmp_path / "ref_raw.csv"
     source.write_text("reading\n1\n", encoding="utf8")
     if entry == "parameters-extraction":
         argv = [
@@ -122,7 +122,7 @@ def test_ini_parser_errors_have_a_terminal_command_failure(
     else:
         path = tmp_path / "pipeline.xml"
         path.write_text(
-            '<pipelineConfiguration><preprocessing><extraction run="true" config="private-synthetic-config.ini" outputDir="output"><input>raw.csv</input></extraction></preprocessing></pipelineConfiguration>',
+            '<pipelineConfiguration><preprocessing><extraction run="true" config="private-synthetic-config.ini" outputDir="output"><input>ref_raw.csv</input></extraction></preprocessing></pipelineConfiguration>',
             encoding="utf8",
         )
         argv = [entry, "--config", str(path)]

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from src.models.contracts import HIDDEN_ACTIVATIONS, is_forbidden_predictor
+from src.models.contracts import HIDDEN_ACTIVATIONS, TARGETS, is_forbidden_predictor
 from src.pipeline.config import ModelConfig, PreparedModel, parse_integer, parse_number
 
 type OptionValue = int | float | str | tuple[int, ...] | tuple[str, ...] | Path | None
@@ -17,11 +17,14 @@ type ModelOptions = Mapping[str, OptionValue]
 
 @dataclass(frozen=True)
 class ModelStep[OptionsT]:
+    """Pair a validated model configuration and typed options with its handler."""
+
     config: ModelConfig
     options: OptionsT
     handler: Callable[[ModelConfig, OptionsT], int | None]
 
     def execute(self) -> int | None:
+        """Invoke the paired handler and return its exit status, or None for success."""
         return self.handler(self.config, self.options)
 
 
@@ -29,6 +32,7 @@ class ModelRegistry:
     """Each registration preserves its parser/handler type pairing in a closure."""
 
     def __init__(self) -> None:
+        """Create an empty registry of model-type preparation callbacks."""
         self._prepare: dict[
             str, Callable[[ModelConfig, Mapping[str, str]], PreparedModel]
         ] = {}
@@ -39,6 +43,7 @@ class ModelRegistry:
         parse_options: Callable[[ModelConfig, Mapping[str, str]], OptionsT],
         handler: Callable[[ModelConfig, OptionsT], int | None],
     ) -> None:
+        """Register a unique model type and close its option parser over its handler."""
         if not re.fullmatch(r"[a-z][a-z0-9_]*", model_type):
             raise ValueError("Model type must match [a-z][a-z0-9_]*")
         if model_type in self._prepare:
@@ -49,12 +54,14 @@ class ModelRegistry:
             )
 
         def prepare(config: ModelConfig, raw: Mapping[str, str]) -> PreparedModel:
+            """Parse an isolated read-only option mapping and bind it to the handler."""
             options = parse_options(config, MappingProxyType(dict(raw)))
             return ModelStep(config, options, handler)
 
         self._prepare[model_type] = prepare
 
     def prepare(self, config: ModelConfig, raw: Mapping[str, str]) -> PreparedModel:
+        """Prepare a model using its registered type parser; reject unknown types."""
         try:
             prepare = self._prepare[config.model_type]
         except KeyError as error:
@@ -66,12 +73,12 @@ def _validate(
     config: ModelConfig,
     raw: Mapping[str, str],
     allowed: set[str],
-    targets: set[str],
 ) -> None:
-    if config.target_column not in targets:
+    """Reject unsupported targets, forbidden predictor columns and unknown options."""
+    if config.target_column not in TARGETS:
         raise ValueError(
             f"Model {config.id} ({config.model_type}) targetColumn must be one of "
-            + ", ".join(sorted(targets))
+            + ", ".join(TARGETS)
         )
     if any(is_forbidden_predictor(column) for column in config.features):
         raise ValueError(
@@ -83,8 +90,9 @@ def _validate(
 
 
 def _rosenblatt_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptions:
+    """Validate Rosenblatt target/options and return immutable training settings."""
     _validate(
-        config, raw, {"epochs", "threshold", "clamped"}, {"aki_label", "aki_stage"}
+        config, raw, {"epochs", "threshold", "clamped"}
     )
     clamped = raw.get("clamped", "false")
     if clamped not in {"true", "false", "1", "0"}:
@@ -101,6 +109,7 @@ def _rosenblatt_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOpt
 
 
 def _gradient_options(raw: Mapping[str, str]) -> dict[str, OptionValue]:
+    """Parse common minibatch optimizer settings from a model option mapping."""
     return {
         "epochs": parse_integer(raw.get("epochs", "1000"), "option epochs", minimum=1),
         "learning_rate": parse_number(
@@ -119,11 +128,12 @@ def _gradient_options(raw: Mapping[str, str]) -> dict[str, OptionValue]:
 
 
 def _ini_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptions | None:
+    """Resolve an authoritative classifier INI/profile, optionally preflight it, or return None."""
     if "config" not in raw:
         if "profile" in raw:
             raise ValueError("option profile requires config")
         return None
-    _validate(config, raw, set(raw), {"aki_label", "aki_stage"})
+    _validate(config, raw, set(raw))
     if raw.keys() - {"config", "profile"}:
         raise ValueError(
             "Model INI is authoritative; cannot combine config with inline training options"
@@ -144,6 +154,7 @@ def _ini_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptions | 
 
 
 def _logistic_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptions:
+    """Return validated INI-backed or inline logistic-regression settings."""
     configured = _ini_options(config, raw)
     if configured is not None:
         return configured
@@ -151,7 +162,6 @@ def _logistic_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptio
         config,
         raw,
         {"epochs", "learning_rate", "batch_size", "tolerance", "l2"},
-        {"aki_label", "aki_stage"},
     )
     options = _gradient_options(raw)
     options["l2"] = parse_number(raw.get("l2", "0"), "option l2", minimum=0)
@@ -159,10 +169,11 @@ def _logistic_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptio
 
 
 def _multioutput_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptions:
+    """Return validated INI-backed or inline multi-output perceptron settings."""
     configured = _ini_options(config, raw)
     if configured is not None:
         return configured
-    _validate(config, raw, {"epochs", "learning_rate"}, {"aki_label", "aki_stage"})
+    _validate(config, raw, {"epochs", "learning_rate"})
     return MappingProxyType(
         {
             "epochs": parse_integer(
@@ -179,6 +190,7 @@ def _multioutput_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOp
 
 
 def _multilayer_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOptions:
+    """Return validated INI-backed or inline multilayer perceptron settings."""
     configured = _ini_options(config, raw)
     if configured is not None:
         return configured
@@ -193,7 +205,6 @@ def _multilayer_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOpt
             "hidden_layers",
             "activation",
         },
-        {"aki_label", "aki_stage"},
     )
     options = _gradient_options(raw)
     options["hidden_layers"] = tuple(
@@ -210,6 +221,7 @@ def _multilayer_options(config: ModelConfig, raw: Mapping[str, str]) -> ModelOpt
 
 
 def _fit_model(config: ModelConfig, options: ModelOptions) -> int:
+    """Call the classifier trainer with prepared settings and return success."""
     # This import must not make disabled templates depend on a training backend.
     from src.models.classification import fit
 
@@ -228,6 +240,7 @@ def _fit_model(config: ModelConfig, options: ModelOptions) -> int:
 
 
 def create_default_registry() -> ModelRegistry:
+    """Build the registry of supported model parsers and training handlers."""
     registry = ModelRegistry()
     registry.register("rosenblatt_perceptron", _rosenblatt_options, _fit_model)
     registry.register("logistic_regression", _logistic_options, _fit_model)

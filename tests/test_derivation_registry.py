@@ -1,5 +1,8 @@
-from src.preprocessing.parameters.config import Parameter, ExtractionConfig
-from src.preprocessing.parameters.derivation import derive_patient_parameters, get_derivation
+from src.preprocessing.parameters.config import ExtractionConfig, Parameter
+from src.preprocessing.parameters.derivation import (
+    derive_patient_parameters,
+    get_derivation,
+)
 
 
 def param(id, phase, derive, **kwargs):
@@ -16,7 +19,11 @@ def test_bmi_and_observed_precedence():
         {"parameter_id": "weight", "value": "70", "time_minutes": ""},
         {"parameter_id": "height", "value": "175", "time_minutes": ""},
     ], "intraoperative": [], "postoperative": []}
-    bmi = param("bmi", "preoperative", "bmi", unit="kg/m^2")
+    bmi = param(
+        "bmi", "preoperative", "bmi", unit="kg/m^2",
+        derive_options=(("weight_parameter_id", "weight"), ("height_parameter_id", "height"),
+                        ("weight_unit", "kg"), ("height_unit", "cm")),
+    )
     derive_patient_parameters(rows, config(bmi))
     result = next(r for r in rows["preoperative"] if r["parameter_id"] == "bmi")
     assert abs(float(result["value"]) - 22.8571428571) < 1e-7

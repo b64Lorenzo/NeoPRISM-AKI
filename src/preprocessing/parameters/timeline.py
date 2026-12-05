@@ -12,12 +12,21 @@ from src.utils.logger import log_failure
 
 @dataclass(frozen=True)
 class Operation:
-    """One detected start; postoperative_end is the effective exclusive cap."""
+    """One episode with an effective cap and separately evidenced transition.
+
+    ``explicit`` identifies a configured postoperative marker; otherwise the
+    cap comes from ``next_operation_start`` or ``admission_end``. ``unverified``
+    means no transition is established, not verified infinite follow-up.
+    The first preoperative lower bound is intentionally unknown/unbounded.
+    """
 
     operation_id: int
     start: float
     end: float | None
     postoperative_end: float | None
+    preoperative_start: float | None = None
+    postoperative_transition: float | None = None
+    transition_status: str = "unverified"
 
 
 @dataclass(frozen=True)
@@ -33,14 +42,20 @@ class Timeline:
 
     @property
     def operation_count(self) -> int:
+        """Count detected starts, including an incomplete final episode."""
         return len(self.operations)
 
     def phase_at(self, t: float) -> tuple[str, int | None] | None:
+        """Locate a half-open local phase without merging interoperative care."""
         t = _finite_time(t)
         if self.operations and t < self.operations[0].start:
             return "preoperative", None
         for operation in self.operations:
-            if t < operation.start or operation.end is None:
+            if t < operation.start:
+                if operation.preoperative_start is not None and t >= operation.preoperative_start:
+                    return "preoperative", operation.operation_id
+                return None
+            if operation.end is None:
                 return None
             if t < operation.end:
                 return "intraoperative", operation.operation_id
@@ -50,6 +65,7 @@ class Timeline:
 
 
 def _finite_time(value: float) -> float:
+    """Normalize a real timestamp, rejecting booleans and nonfinite values."""
     message = "Timeline timestamps must be finite numbers"
     if isinstance(value, bool) or not isinstance(value, Real):
         raise ValueError(message)  # noqa: TRY004 - normalization uses ValueError
@@ -63,6 +79,7 @@ def _finite_time(value: float) -> float:
 
 
 def _times(values: Iterable[float]) -> set[float]:
+    """Deduplicate an iterable of normalized markers without parsing strings."""
     message = "Timeline markers must be iterables of finite numbers"
     if isinstance(values, (str, bytes, bytearray)):
         raise ValueError(message)  # noqa: TRY004 - normalization uses ValueError
@@ -75,6 +92,7 @@ def _times(values: Iterable[float]) -> set[float]:
 def _all_times(
     documents: Sequence[Mapping[str, Iterable[float]]], key: str
 ) -> set[float]:
+    """Collect one marker role after per-document admission validation."""
     return {t for document in documents for t in _times(document.get(key, ()))}
 
 
@@ -177,7 +195,7 @@ def build_timeline(
         if end is None or t < end:
             raise ValueError("Postoperative end has no preceding completed operation")
         post_caps[index] = min(t, post_caps.get(index, t))
-    operations = []
+    operations: list[Operation] = []
     for i, (start, end) in enumerate(boundaries):
         if admission_start is not None and start < admission_start:
             raise ValueError("Operation starts before admission")
@@ -190,7 +208,18 @@ def build_timeline(
             t for t in (next_start, admission_end, post_caps.get(i)) if t is not None
         ]
         cap = min(caps) if caps and end is not None else None
-        operations.append(Operation(i + 1, start, end, cap))
+        transition = post_caps.get(i)
+        if transition is not None:
+            transition_status = "explicit"
+        elif cap is not None:
+            transition_status = "next_operation_start" if cap == next_start else "admission_end"
+        else:
+            transition_status = "unverified"
+        operations.append(Operation(
+            i + 1, start, end, cap,
+            operations[-1].postoperative_end if operations else None,
+            transition, transition_status,
+        ))
     return Timeline(
         tuple(operations),
         admission_start,

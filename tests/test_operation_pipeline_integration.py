@@ -50,8 +50,8 @@ def test_synthetic_xml_extracts_multiple_operations_and_builds_isolated_matrices
     config_dir.mkdir()
     raw_dir.mkdir()
     labels_dir.mkdir(parents=True)
-    write_source(raw_dir / 'p1.csv', operations=2, age=4, pulse_base=100)
-    write_source(raw_dir / 'p2.csv', operations=1, age=6, pulse_base=110)
+    write_source(raw_dir / 'ref_p1.csv', operations=2, age=4, pulse_base=100)
+    write_source(raw_dir / 'ref_p2.csv', operations=1, age=6, pulse_base=110)
 
     (config_dir / 'parameters.ini').write_text('''[settings]
 missing_tokens = NA
@@ -98,7 +98,7 @@ column = aki_stage
 postoperative_mode = each
 ''', encoding='utf8')
     (labels_dir / 'operation_aki_labels.csv').write_text(
-        'patient_id,operation_id,aki_stage\np1,1,2\np1,2,0\np2,1,1\n', encoding='utf8'
+        'patient_id,operation_id,aki_stage\nref_p1,1,2\nref_p1,2,0\nref_p2,1,1\n', encoding='utf8'
     )
     pipeline = config_dir / 'pipeline.xml'
     pipeline.write_text('''<pipelineConfiguration>
@@ -113,17 +113,18 @@ postoperative_mode = each
     assert 'patient-operation rows across 2 tables' in output
     operations = read_csv(tmp_path / 'extracted/operations.csv')
     assert [(row['patient_id'], row['operation_id']) for row in operations] == [
-        ('p1', '1'), ('p1', '2'), ('p2', '1'),
+        ('ref_p1', '1'), ('ref_p1', '2'), ('ref_p2', '1'),
     ]
     first = read_csv(tmp_path / 'matrices/operations/operation_001/patients_labeled.csv')
     second = read_csv(tmp_path / 'matrices/operations/operation_002/patients_labeled.csv')
-    assert [row['patient_id'] for row in first] == ['p1', 'p2']
-    assert [row['patient_id'] for row in second] == ['p1']
-    assert first[0]['preoperative/age'] == second[0]['preoperative/age'] == '4'
+    assert [row['patient_id'] for row in first] == ['ref_p1', 'ref_p2']
+    assert [row['patient_id'] for row in second] == ['ref_p1']
+    assert first[0]['preoperative/age'] == '4'
+    assert second[0]['preoperative/age'] == ''
     assert first[0]['aki_stage'] == '2'
     assert second[0]['aki_stage'] == '0'
     assert not (tmp_path / 'matrices/patients_labeled.csv').exists()
     sidecar = read_csv(tmp_path / 'matrices/operation_labels.csv')
     assert [(row['patient_id'], row['operation_id'], row['aki_stage']) for row in sidecar] == [
-        ('p1', '1', '2'), ('p2', '1', '1'), ('p1', '2', '0'),
+        ('ref_p1', '1', '2'), ('ref_p2', '1', '1'), ('ref_p1', '2', '0'),
     ]

@@ -21,6 +21,7 @@ from src.utils.patient_files import DEFAULT_GROUPING, GROUPING_POLICIES
 def register_parser(
     commands: argparse._SubParsersAction,
 ) -> None:
+    """Register header inventory options and explicit selected-field/event scans."""
     parser = commands.add_parser(
         "csv-header",
         help="Inspect headers; read values only for explicitly selected fields.",
@@ -68,7 +69,7 @@ def register_parser(
         "--grouping",
         choices=GROUPING_POLICIES,
         default=DEFAULT_GROUPING,
-        help="Default: ref_<patient-id>[_<file-part>].csv. Legacy conservative and numbered policies are available.",
+        help="Patient convention: ref_<patient-id>[_partN|_part_N].csv; bare numeric suffixes are patient IDs; ref is the only supported policy.",
     )
     parser.add_argument(
         "--event-reports",
@@ -79,6 +80,7 @@ def register_parser(
 
 
 def run(args: argparse.Namespace) -> int:
+    """Preflight declared paths, stage/publish requested private reports, and return success."""
     raw_output = Path(args.output_dir)
     output_dir = raw_output.resolve()
     fields = tuple(getattr(args, "fields", ()) or ())

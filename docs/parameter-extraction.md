@@ -1,111 +1,79 @@
-# Phase-aware parameter extraction
+# Phase-aware extraction
 
-## Aim
+Group raw files by the [ref-only convention](csv-inventory-and-logging.md#filename-identity), preserve operation identities, and export timed observations on one patient clock. This synthetic example uses placeholders:
 
-Each input patient family may contain one or more CSV parts, such as `ref_001.csv`, `ref_001_1.csv` and `ref_001_2.csv`. The extractor groups these into one patient ID, preserves every detected operation on one shared timeline, and exports phase-specific observations plus an authoritative operation index:
-
-```text
-results/parameters/
-  preoperative/<patient_id>.csv
-  intraoperative/<patient_id>.csv
-  postoperative/<patient_id>.csv
-  unphased/<patient_id>.csv
-  operations.csv
-  summary.csv
-  manifest.csv
-  patient_events_summary.csv
+```bash
+uv run python -m src.cli parameters-extraction --input path/to/ref_exports --config config/parameters.example.ini --output-dir path/to/new_extract
 ```
 
-## Temporal definition
+Review a copy of the example configuration; `--help` lists CLI options.
 
-For an observation acquired at source timestamp `t`, the exported relative time is
+## Clock and operation phases
 
-\[\tau=\frac{t-t_{\mathrm{start}}}{60}\;\mathrm{minutes}.\]
+For source time `t`, export `time_minutes = (t - origin) / 60`. The origin is the first operation start, or the first observation if no operation exists. The clock is relative, not a calendar date. Verify source time units, epoch scale and timezone before configuration.
 
-Here `t` and the origin are internally represented as seconds. For a surgical timeline the origin is the first operation start; unphased records without a known operation use an explicitly reported first-observation origin. The extractor does not export calendar timestamps.
-
-For each operation `i`, phase membership is
-
-- **Original preoperative history:** `t < first_operation_start`.
-- **Intraoperative:** `operation_start_i <= t < operation_end_i`.
-- **Postoperative:** `operation_end_i <= t < effective_postoperative_end_i`; the effective cap is the earliest configured postoperative end, known admission end, or next operation start. The next operation caps the preceding postoperative interval even if its explicit cap is blank.
-
-Inter-operation gaps remain postoperative; they are never included in the union of operation intervals. Durations sum the separate operation lengths rather than spanning the gaps.
-
-**Missing required boundaries:** time-assigned observations cannot be reliably assigned to all phases. The extracted event frequency inventory may still include events; the dashboard does not fabricate an operation end.
-
-## Operation boundaries
-
-The uploaded extractor searches configured `fields` for case-folded **substring** matches against each comma-separated phrase. Compound Epic event cells may include `|` separators. A single matching phrase can therefore identify a compound string.
-
-```ini
-[boundary.operation_start]
-fields = epic.EVENTS.EVENT
-phrases = Aankomst OK | Start anesthesie, surgery start, operation start
-
-[boundary.operation_end]
-fields = epic.EVENTS.EVENT
-phrases = Afronden zorg | Stop anesthesie, surgery end, operation end
+```mermaid
+flowchart LR
+  H[Before operation 1: preop, no operation ID] --> I1[Operation 1: intraop]
+  I1 --> P1[Postop to exclusive effective cap]
+  P1 -->|confirmed earlier transition| L2[Operation 2: local preop]
+  L2 --> I2[Operation 2: intraop]
+  P1 -->|cap inferred at next start| I2
+  P1 -->|legacy cap without transition evidence| U[Unassigned gap]
+  U --> I2
 ```
 
-The configured timeline coalesces repeated aliases for one open operation, pairs usable starts and ends, and retains an unmatched final start as incomplete. Repeated event copies across source files are deduplicated after per-document admission checks. Ambiguous marker matches across roles, malformed recognized timestamps, end markers before any start, and contradictory admission/boundary evidence fail validation rather than silently changing the timeline. Additional same-role marker copies that do not alter chronological pairing are coalesced; validate source event semantics before treating close timestamps as separate operations. Do not assume anesthesia end is surgical closure without validating event semantics.
+| Phase | Interval / ownership |
+|---|---|
+| Before-first-operation history | Before operation 1; `preoperative`, blank `operation_id` |
+| Local preoperative | `[confirmed transition, next operation start)`; `preoperative`, next operation's ID |
+| Intraoperative | `[operation_start, operation_end)`; indexed operation's ID |
+| Postoperative | `[operation_end, effective_postoperative_end)`; indexed operation's ID |
 
-## Parameter INI schema
+The effective exclusive postoperative cap is the earliest configured postoperative boundary, next operation start, or known admission end. Exported `postoperative_end_minutes` is that effective cap; `postoperative_transition_minutes` preserves explicit transition evidence separately. `transition_status` is `explicit`, `next_operation_start`, `admission_end`, or `unverified`.
 
-```ini
-[parameter.age]
-phase = preoperative
-source_fields = epic.DEMOGRAPHICS.age
-type = numeric
-unit = months
-timed = false
+A confirmed earlier transition starts the next operation's local preoperative interval. A fallback cap at the next start has no intervening interval. A finite legacy cap without transition evidence can leave the gap unassigned. A blank cap is not verified infinite follow-up: when no cap is known, the runtime may classify the postoperative phase as open-ended with status `unverified`. A final operation without an end is incomplete; timed observations at/after its start are unassigned. The timeline does not infer death or clinical follow-up.
 
-[parameter.kreatinine]
-phase = preoperative, postoperative
-source_fields = epic.LAB.Kreatinine (umol/L)
-type = timeseries
-unit = umol/L
-timed = true
-```
+## Explicit mappings
 
-- `phase`: one or more of `preoperative`, `intraoperative`, `postoperative`; multi-phase entries must be timed. Omit it or set `phase = none` for explicitly phase-independent `unphased` output.
-- `type`: `numeric`, `timeseries`, `str` or `bool`.
-- `source_fields`: comma-separated aliases, matched against source CSV headers.
-- `timed=false`: supports static preoperative or unphased values; the value is shown as untimed and is not located on the chart's time axis.
-- `unit`: a display string; the extractor **does not automatically convert recorded measurement units**, except in a configured derived formula such as BMI.
+Configure `[timestamps] fields` and both `[boundary.operation_start]` and `[boundary.operation_end]`. Optional boundaries: `[boundary.postoperative_end]`, `[boundary.admission_start]`, `[boundary.admission_end]`. Each configured boundary's `fields` and `phrases` are explicit, case-folded substring matches. Review source semantics; an anesthesia/OR marker is not automatically incision/closure.
 
-`source_fields` and `[boundary.*].fields` accept header names from any source namespace, not only `epic.*`; header matching normalizes case and whitespace. For example, `q_umcg_aki_marco.adm_deceased` can be configured as a parameter source. Choose its phase, type, and timing from the source data dictionary. Boundary fields are independent and must contain timestamped event text; a status field is not a boundary marker unless it actually encodes such events.
+Repeated aliases are coalesced after per-document admission checks. Ambiguous roles, malformed recognized timestamps, ends before starts and contradictory boundaries fail validation. No parameter/event ID, vendor field or source unit is inferred from its name.
 
-## Output schema
+| `[parameter.<id>]` key | Meaning |
+|---|---|
+| `phase` | `preoperative`, `intraoperative`, `postoperative`; multiphase values require timing; omitted/`none` means `unphased` |
+| `source_fields` | Explicit CSV aliases; normalized for case/whitespace, not vendor semantics |
+| `type` | `numeric`, `timeseries`, `str`, or `bool` |
+| `timed` | False for static preoperative/unphased values; duration is an explicit derivation exception |
+| `unit` | Display/configuration label, not automatic raw-measurement conversion |
+| `derive` | Registered formula; see [derived parameters](derived-parameters.md) |
 
-The observation CSV header is:
+Status fields are not timestamped boundaries unless the source actually encodes those events. Reconcile source mappings, units and clinical meanings with the data dictionary.
+
+## Exports and views
+
+Canonical output contains `preoperative/`, `intraoperative/`, `postoperative/`, `unphased/` patient CSVs plus `operations.csv`, `summary.csv`, `manifest.csv`, and `patient_events_summary.csv`.
 
 ```csv
 time_minutes,parameter_id,value,unit,type,source_field,value_origin,operation_id
 ```
 
-`value_origin` is `observed` for raw data and e.g. `derived_bmi_from_weight_height` for a BMI calculation. `operation_id` is blank when no operation owns the observation (including original preoperative history and unphased data). An empty `time_minutes` means an untimed clinical attribute, **not** operation time zero.
+- Blank `time_minutes` means **untimed**, not zero. `value_origin` distinguishes `observed` from named derivations.
+- `operations.csv` records `operation_start_minutes`, `operation_end_minutes`, effective `postoperative_end_minutes`, `preoperative_start_minutes`, `postoperative_transition_minutes`, `transition_status`, and `complete` on the common clock.
+- Timed `epic_event` rows support event charts; `patient_events_summary.csv` contains counts only and cannot reconstruct timing.
 
-`operations.csv` stores `patient_id`, `operation_id`, operation start/end and the effective postoperative cap on the shared minute clock. `summary.csv` records the detected operation count, validation/origin metadata and phase row counts. The canonical phase CSVs retain all postoperative evidence.
+| `[settings]` | View |
+|---|---|
+| `operation_mode = independent` | `views/operations/operation_NNN/`, one indexed operation per view; operation 1 may include before-first-operation history, later views contain only their local preoperative interval |
+| `operation_mode = combined` (default) | `views/combined/`; retains before-first-operation preoperative history and combines selected operation intervals |
+| `postoperative_mode = last\|each\|combined` (default `last`) | Selects final, matching or combined postoperative evidence in views; canonical evidence is retained |
+| `admission_consistency = if_present\|strict` (default `if_present`) | Missing markers leave admission status unverified; `strict` requires both admission boundaries in every source document; conflicts fail in either mode |
 
-`[settings] operation_mode = independent` additionally creates `views/operations/operation_NNN/`, one analysis view per detected operation. Each view retains the original patient ID and original pre-first-operation history, includes only the selected operation, and records `selected_operation_id`; patients without that operation are omitted from that view. `operation_mode = combined` creates `views/combined/`, using the union of operation intervals. `[settings] postoperative_mode = last|each|combined` selects postoperative evidence for these views without removing it from canonical outputs: `last` retains only the final operation's postoperative interval, `each` retains the matching interval in each operation view, and `combined` retains all intervals in the combined view. On re-extraction, only recorded, unchanged generated view files are reconciled to the current operation and patient set; obsolete recorded CSVs and their empty directories are removed so downstream builders do not consume stale rows. Symlinked view directories/files and paths resolving outside the configured output root are rejected before cleanup or writing.
+Independent views are alternate analyses of the same patients, not new independent patients. Combining them requires a patient-grouped split. Neither view type represents every moment of a longitudinal course.
 
-### Managed views and upgrading existing outputs
+## Managed-view migration
 
-`views/.generated-views.json` records the generated CSV paths and their SHA-256 digests. Before changing canonical outputs, extraction validates the existing view tree against that record. Unknown files, edited managed files, invalid manifests, and manual files colliding with output targets are refused without changing existing outputs. Keep manual analyses outside `views/`; cleanup never recursively deletes an operation directory merely because its name matches `operation_NNN`.
+`views/.generated-views.json` records generated paths and SHA-256 digests. Preflight rejects unknown/edited files, invalid manifests, manual collisions, symlinks and escaped paths before canonical writes. Cleanup removes only recorded unchanged generated files and empty directories. Keep manual analyses outside `views/`.
 
-**Upgrading older outputs:** unmarked legacy views are not automatically adopted or overwritten. Move the existing `views` directory aside and regenerate, or select a new output directory. Preserve the old directory until you have checked the regenerated results. Canonical-output cleanup is unchanged. Ownership preflight is not a cross-process lock or an all-output transaction; an I/O failure after preflight can still leave partial outputs.
-
-## Epic event visibility
-
-The extractor automatically writes timestamped `epic.EVENTS.EVENT` values as `parameter_id=epic_event` into the corresponding phase CSV, with `value_origin=observed`. The separate `patient_events_summary.csv` is **counts only**; it does not encode timing and cannot recreate chronological events. Plotting loads the timed `epic_event` rows even if they are not included in the numeric parameter selection.
-
-If you change the source CSV or boundary phrases, rerun `parameters-extraction`; simply replotting cannot recover events or boundaries that were never exported.
-
-## Data integrity
-
-The pipeline assumes `unixtime` is Unix seconds or milliseconds; ISO timestamp fields are also accepted. Confirm timezone and source timestamp interpretation before clinical analysis. Independent views are analysis datasets, not separate patients; keep `patient_id` unchanged. For outcome modelling, ensure no postoperative variable enters a preoperative prediction feature. This module does not assign KDIGO stages or provide outcome labels by itself.
-
-## Derived parameter registry
-
-`derive = bmi` and `derive = operation_duration` are available. They are calculated after raw patient observations have been extracted, without altering original measurements. The dispatcher in `src/preprocessing/parameters/derivation.py` is extensible with `@register("method")`. Operation duration is an intraoperative summary with blank `time_minutes`: independent views carry each selected operation's duration, while the canonical/combined output sums actual operation durations without including postoperative gaps. See [Derived parameters](derived-parameters.md) for details and precautions.
+For unmarked legacy views, move the old `views` aside or choose a fresh output directory, regenerate, then compare before discarding anything. Ownership is neither a cross-process lock nor a whole-output transaction; an I/O failure may leave partial output. Rerun extraction after source/boundary changes; replotting cannot recover unexported evidence.

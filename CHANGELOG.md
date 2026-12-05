@@ -3,6 +3,29 @@
 Project releases use `vX.Y.Z` tags. See [the release process](docs/release-process.md).
 
 
+## [0.8.0] — 2026-12-05
+
+### Added
+
+- Add operation-aware renal assessment and independently recorded AKI, mortality and favourable-outcome targets. Reviewed evidence keeps unknown outcomes distinct from negatives and allows confirmed AKI when maximum severity is not yet known.
+- Add explicit clinical creatinine mapping, units, baseline and ascertainment settings, plus operation-keyed evidence for reviewed renal follow-up, survival and death.
+
+### Changed
+
+- Restrict filename grouping to explicit shard markers `ref_<patient-id>[_partN|_part_N].csv`; bare numeric suffixes remain part of the patient ID. Remove the legacy `conservative` and `numbered` CLI, INI and XML policies; existing configurations using those policies must migrate to `ref`.
+- Keep `mortality_window_hours` unset unless a study protocol selects a horizon. A 72-hour horizon is an optional study choice, not a validation established by the cited NIDDK workshop report.
+
+### Safety and scope
+
+- Automatic renal assessment remains creatinine-only; it does not implement urine-output or renal-replacement-therapy criteria and introduces no clinical validation, calibration or decision-support claim.
+- Apply five-count disclosure suppression to input-builder and classifier outputs. Withhold mutually exclusive target counts together when any category is below five; with multiple operation groups, suppress all population, missingness and outcome counts because overlap can reveal small intersections. Withhold classifier split/exclusion totals together when any linked group is small, and suppress the full validation metric/confusion/ROC report when any confusion-matrix cell is below five. Cohort summaries withhold exact feature counts; aggregate output is not de-identification.
+- Refuse input-builder mode/label switches when conflicting patient-level tables remain, and remove stale target-specific validation plot files when generating a new report.
+- Verification uses synthetic fixtures only. No patient/cohort records, generated patient outputs or local clinical mappings are included.
+
+### Documentation
+
+- Reconcile setup, configuration, labels, extraction and model documentation with the implemented research-only behavior and explicit evidence requirements.
+
 ## [0.7.2] — 2026-12-03
 
 ### Fixed

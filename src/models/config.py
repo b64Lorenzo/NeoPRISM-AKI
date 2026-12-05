@@ -15,6 +15,8 @@ from src.models.contracts import HIDDEN_ACTIVATIONS
 
 @dataclass(frozen=True, slots=True)
 class RaySettings:
+    """Validated CPU, timeout and optional scratch-directory limits for Ray."""
+
     num_cpus: int = 1
     cpus_per_task: float = 1.0
     timeout_seconds: float = 300.0
@@ -23,6 +25,8 @@ class RaySettings:
 
 @dataclass(frozen=True, slots=True)
 class TrainingSettings:
+    """Minibatch gradient-training hyperparameters shared by classifier models."""
+
     epochs: int = 1000
     learning_rate: float = 0.05
     batch_size: int = 32
@@ -31,12 +35,16 @@ class TrainingSettings:
 
 @dataclass(frozen=True, slots=True)
 class OnlineSettings:
+    """Epoch and learning-rate settings for online perceptron training."""
+
     epochs: int = 1000
     learning_rate: float = 0.05
 
 
 @dataclass(frozen=True, slots=True)
 class MLPSettings:
+    """Validated architecture and training settings for a multilayer perceptron."""
+
     training: TrainingSettings = field(default_factory=TrainingSettings)
     hidden_layers: tuple[int, ...] = (16,)
     hidden_activations: tuple[str, ...] = ("relu",)
@@ -50,6 +58,8 @@ class MLPSettings:
 
 @dataclass(frozen=True, slots=True)
 class MultiOutputSettings:
+    """Validated training settings for a multi-output perceptron classifier."""
+
     training: OnlineSettings = field(default_factory=OnlineSettings)
     output_activation: str = "linear"
     loss: str = "mistake_rate"
@@ -60,6 +70,8 @@ class MultiOutputSettings:
 
 @dataclass(frozen=True, slots=True)
 class LogisticSettings:
+    """Validated training and L2 settings for logistic regression."""
+
     training: TrainingSettings = field(default_factory=TrainingSettings)
     l2: float = 0.0
     output_activation: str = "softmax"
@@ -71,22 +83,29 @@ class LogisticSettings:
 
 @dataclass(frozen=True, slots=True)
 class ClassifierSettings:
+    """Selected classifier profile paired with validated Ray resource settings."""
+
     ray: RaySettings
     model: MLPSettings | MultiOutputSettings | LogisticSettings
 
 
 class _ClassifierParser(configparser.ConfigParser):
+    """INI parser that preserves option case for case-sensitive profile keys."""
+
     def optionxform(self, optionstr: str) -> str:
+        """Return an option name unchanged so the parser preserves its case."""
         return optionstr
 
 
 def _integer(value: str, name: str) -> int:
+    """Parse a positive decimal integer token, rejecting zero, negatives and malformed text."""
     if not re.fullmatch(r"[+-]?[0-9]+", value) or int(value) < 1:
         raise ValueError(f"{name} must be a positive decimal integer")
     return int(value)
 
 
 def _number(value: str, name: str, *, positive: bool = False) -> float:
+    """Parse a finite decimal token, requiring nonnegative or strictly positive value."""
     if not re.fullmatch(
         r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value
     ):
@@ -99,10 +118,12 @@ def _number(value: str, name: str, *, positive: bool = False) -> float:
 
 
 def _tokens(value: str) -> tuple[str, ...]:
+    """Split a nonempty comma-separated setting, stripping tokens but retaining blanks."""
     return tuple(token.strip() for token in value.split(",")) if value else ()
 
 
 def _online(raw: Mapping[str, str]) -> OnlineSettings:
+    """Parse epoch and learning-rate options using the online-training defaults."""
     return OnlineSettings(
         epochs=_integer(raw.get("epochs", "1000"), "epochs"),
         learning_rate=_number(
@@ -112,6 +133,7 @@ def _online(raw: Mapping[str, str]) -> OnlineSettings:
 
 
 def _gradient(raw: Mapping[str, str]) -> TrainingSettings:
+    """Parse minibatch gradient settings, reusing online epoch and rate validation."""
     online = _online(raw)
     return TrainingSettings(
         epochs=online.epochs,
@@ -132,6 +154,7 @@ _MODEL_KEYS = {
 
 
 def _check_keys(raw: Mapping[str, str], allowed: set[str]) -> None:
+    """Reject the lexically first INI option not declared for the selected section."""
     unknown = raw.keys() - allowed
     if unknown:
         raise ValueError(f"Unknown classifier INI key: {min(unknown)}")
@@ -140,6 +163,7 @@ def _check_keys(raw: Mapping[str, str], allowed: set[str]) -> None:
 def _model_settings(
     raw: Mapping[str, str],
 ) -> MLPSettings | MultiOutputSettings | LogisticSettings:
+    """Validate one classifier profile and return its model-specific typed settings."""
     model_type = raw.get("model_type", "")
     if model_type not in _MODEL_KEYS:
         raise ValueError("Every classifier profile requires a supported model_type")
@@ -184,6 +208,7 @@ def _model_settings(
 
 
 def _ray_settings(raw: Mapping[str, str], base: Path) -> RaySettings:
+    """Validate Ray resource options and resolve an optional scratch path against base."""
     _check_keys(raw, {"num_cpus", "cpus_per_task", "timeout_seconds", "temp_directory"})
     cpus = _integer(raw.get("num_cpus", "1"), "num_cpus")
     per_task = _number(raw.get("cpus_per_task", "1"), "cpus_per_task", positive=True)

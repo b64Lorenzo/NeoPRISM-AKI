@@ -5,6 +5,8 @@ from src.preprocessing.plotting.config import PlotConfig
 
 @dataclass(frozen=True)
 class ParameterInfo:
+    """Plot catalog metadata for one parameter in one phase."""
+
     id: str
     phase: str
     type: str
@@ -15,6 +17,9 @@ class ParameterInfo:
 
 
 def build_catalog(parameters: tuple, config: PlotConfig) -> dict[str, ParameterInfo]:
+    """Build phase-qualified plotting metadata from configured parameters, source
+    classes and families; reject unknown family IDs and duplicate keys.
+    """
     known = {p.id for p in parameters}
     for family, members in config.families.items():
         unknown = set(members) - known
@@ -45,6 +50,9 @@ def build_catalog(parameters: tuple, config: PlotConfig) -> dict[str, ParameterI
 
 
 def select_parameters(catalog: dict[str, ParameterInfo], config: PlotConfig) -> dict[str, ParameterInfo]:
+    """Filter the catalog by phases and union/intersection of requested IDs, classes and
+    families; reject unknown or empty selections.
+    """
     s = config.selection
     known_ids = {p.id for p in catalog.values()}
     known_classes = {name for p in catalog.values() for name in p.class_names}

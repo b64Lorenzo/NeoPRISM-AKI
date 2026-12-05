@@ -34,7 +34,7 @@ def test_csv_header_config_is_optional_typed_and_xml_relative(tmp_path):
     assert stage.inputs == (tmp_path / "raw",)
     assert stage.output_dir == tmp_path / "reports"
     assert stage.fields == ("epic.EVENTS.EVENT", "epic.INGREEP.AN_PROC_NAME")
-    assert stage.grouping == "conservative"
+    assert stage.grouping == "ref"
     assert stage.run is False
     assert load_config(xml(tmp_path, "")).preprocessing.csv_header is None
 
@@ -126,7 +126,7 @@ def test_inventory_example_and_schema_agree(tmp_path):
     schema = etree.XMLSchema(etree.parse(str(root / "config/pipeline.xsd")))
     valid = xml(
         tmp_path,
-        '<csvHeader run="true" grouping="numbered" outputDir="reports"><input>raw</input><field>epic.EVENTS.EVENT</field></csvHeader>',
+        '<csvHeader run="true" grouping="ref" outputDir="reports"><input>raw</input><field>epic.EVENTS.EVENT</field></csvHeader>',
     )
     assert schema.validate(etree.parse(str(valid))), str(schema.error_log)
     assert schema.validate(etree.parse(str(root / "config/pipeline.example.xml"))), str(

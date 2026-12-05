@@ -21,11 +21,17 @@ class LogisticRegression:
     """Full K-class softmax, including K=2; labels remain externally visible."""
 
     def __init__(self, l2=0.0, seed=2026):
+        """Validate nonnegative L2 regularization and the random seed, and initialize
+        empty training history.
+        """
         self.l2 = real_number(l2, "l2")
         self.seed = integer(seed, "seed", minimum=0)
         self.history_ = []
 
     def _loss_and_gradients(self, X, encoded_y):
+        """Return mean softmax negative log-likelihood with L2 penalty and weight/bias
+        gradients for integer-encoded batch labels.
+        """
         logs = log_softmax(X @ self.weights_.T + self.bias_)
         loss = -logs[np.arange(len(X)), encoded_y].mean()
         loss += self.l2 * np.sum(self.weights_**2) / 2.0
@@ -38,6 +44,9 @@ class LogisticRegression:
     def fit(
         self, X, y, *, epochs=1000, learning_rate=0.01, batch_size=32, tolerance=0.0
     ):
+        """Fit fresh zero-initialized weights with seeded minibatch SGD, recording epoch
+        loss/accuracy and stopping on small nonnegative improvement; return self.
+        """
         epochs, learning_rate, batch_size, tolerance = fit_parameters(
             epochs, learning_rate, batch_size, tolerance
         )
@@ -70,16 +79,25 @@ class LogisticRegression:
 
     @numerically_checked
     def predict_proba(self, X):
+        """Return fitted softmax probabilities for feature rows with columns ordered by
+        classes_; reject unfitted models or incompatible inputs.
+        """
         if not hasattr(self, "weights_"):
             raise ValueError("Model must be fitted before prediction")
         X = features(X, self.n_features_in_, allow_empty=True)
         return np.exp(log_softmax(X @ self.weights_.T + self.bias_))
 
     def predict(self, X):
+        """Return the highest-probability class for each feature row, breaking ties by
+        classes_ order.
+        """
         probabilities = self.predict_proba(X)
         return self.classes_[np.argmax(probabilities, axis=1)]
 
     def to_dict(self):
+        """Validate and return a detached JSON-safe snapshot of fitted parameters, class
+        labels, settings and training history.
+        """
         if not hasattr(self, "weights_"):
             raise ValueError("Model must be fitted before serialization")
         payload = {
@@ -98,6 +116,9 @@ class LogisticRegression:
 
     @classmethod
     def from_dict(cls, payload):
+        """Restore a validated version-one logistic model, checking class order, feature
+        dimensions, finite parameters and epoch history.
+        """
         payload = artifact(
             payload,
             "logistic_regression",

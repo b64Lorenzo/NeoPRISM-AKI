@@ -14,6 +14,9 @@ from src.utils.logger import log_event, run_context
 def _execute_stage(
     stage: str, callback: Callable[[], int | None], *, index: int | None = None
 ) -> int:
+    """Invoke a stage callback with lifecycle logging; normalize success to zero, return
+    failures and re-raise logged exceptions.
+    """
     fields: dict[str, str | int] = {"stage": stage}
     if index is not None:
         fields["index"] = index
@@ -37,6 +40,9 @@ def _execute_stage(
 
 
 def _run_preprocessing(config: PreprocessingConfig) -> int:
+    """Run enabled inventory, extraction, plotting and input-building stages in order;
+    stop at the first nonzero status.
+    """
     if config.csv_header is not None:
         header = config.csv_header
         if header.run:
@@ -126,7 +132,7 @@ def _execute_pipeline(
 
 
 def run_pipeline(config_path: str | Path, registry: ModelRegistry | None = None) -> int:
-    """Record lifecycle from entry, including failures during XML validation."""
+    """Run enabled XML stages from config_path under a scoped run ID; log lifecycle events, return stage status and re-raise logged failures."""
     with run_context():
         log_event("INFO", "pipeline", "pipeline_started")
         try:
@@ -147,10 +153,13 @@ def run_pipeline(config_path: str | Path, registry: ModelRegistry | None = None)
 
 
 def run(args: argparse.Namespace) -> int:
+    """Run the pipeline selected by parsed CLI arguments and return its exit status."""
     return run_pipeline(args.config)
 
 
 def register_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the pipeline subcommand, XML configuration option and dispatch handler.
+    """
     parser = subparsers.add_parser(
         "pipeline", help="Run enabled steps from an XML configuration"
     )

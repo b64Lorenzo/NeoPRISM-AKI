@@ -1,19 +1,21 @@
-# Rosenblatt perceptron model plots
+# Model plots
 
-For the binary target, training creates `results/models/rosenblatt_perceptron/plots/convergence/epoch_history.csv`. If matplotlib is installed, it also creates `updates_by_epoch.png`, `violations_by_epoch.png`, `accuracy_by_epoch.png`, `loss_by_epoch.png`, and `margin_by_epoch.png`. With `aki_stage`, each one-vs-rest model writes its own history under `plots/convergence/stage_<label>/`.
+## Rosenblatt training diagnostics
 
-Every validation report writes `validation/roc_curve.html` and the shared confusion-matrix CSV/HTML, without requiring matplotlib. Binary validation also creates `validation/plots/classification_metrics.png` when matplotlib is installed, plus `roc_curve.png` and `precision_recall_curve.png` when both classes are present. The stage report contains macro one-vs-rest ROC in the HTML; binary-only PNG and precision-recall plots are not produced for stage.
+Binary training writes `plots/convergence/epoch_history.csv`; `aki_stage` writes one history per `plots/convergence/stage_<label>/`. Matplotlib adds `updates_by_epoch.png`, `violations_by_epoch.png`, `accuracy_by_epoch.png`, `loss_by_epoch.png`, `margin_by_epoch.png`.
 
-The perceptron loss shown is the average `max(0, -y*score)` on training examples. The `violations` count and `violations_by_epoch.png` use the configured **update** threshold. Convergence instead requires `nonpositive_margins == 0`, meaning every signed margin is strictly positive; the epoch CSV records both counts. A run can converge with nonzero update-threshold violations when the threshold is positive. The CSV's `training_accuracy` and `accuracy_by_epoch.png` report the strict positive-margin fraction, so zero-margin ties do not count as strictly separated. Held-out binary classification still assigns score-zero ties to `+1`.
+| Diagnostic | Meaning |
+|---|---|
+| `violations` | Signed potential ≤ configured **update threshold** |
+| `nonpositive_margins` | Signed margin ≤ 0; convergence requires zero |
+| `training_accuracy` | Strict positive-margin fraction; zero ties do not count |
+| Loss | Training mean `max(0, -y*score)` |
+| Strengths | Per-training-pattern update counts, not feature importance |
 
-Updates use fixed example order and `y*x/N`, or `y*x/(N+1)` with explicit `--clamped` bias augmentation. See [the exact course algorithm](rosenblatt-perceptron.md). Binary and one-vs-rest stage curves use *raw linear decision scores*, not calibrated probabilities. Stage AUROC is the unweighted macro mean of defined one-vs-rest class AUROCs; undefined validation classes are reported and omitted. All training curves are in-sample, not generalization performance; holdout validation is separate.
+A positive threshold can leave violations after convergence. Held-out binary decisions still map score zero to `+1`. Training uses fixed order and `y*x/N`, or N+1 with explicit clamping; [exact reference and migration](rosenblatt-perceptron.md).
 
-Run:
+## Held-out evaluation
 
-```powershell
-uv run python -m src.cli inputs-model --config config/inputsModel.example.ini
-uv run python -m src.cli rosenblatt-train --input results/inputsModel/patients_labeled.csv --output results/models/rosenblatt_perceptron --train-fraction 0.8 --seed 2026 --max-epochs 1000
-uv run python -m src.cli rosenblatt-train --target-column aki_stage --input results/inputsModel/patients_labeled.csv --output results/models/rosenblatt_stage --max-epochs 1000
-```
+Every validation report writes self-contained `validation/roc_curve.html` and confusion-matrix CSV/HTML. With matplotlib, binary reports also write `validation/plots/classification_metrics.png`; ROC/precision-recall PNGs require both classes. Stage reports do not create binary-only precision-recall plots; macro AUROC averages defined one-vs-rest curves, excluding/reporting undefined classes.
 
-For PNG charts, install matplotlib (`uv add matplotlib`). Without matplotlib, model training, validation metrics, the self-contained ROC/confusion HTML, JSON, and epoch CSV still work.
+Rosenblatt curves use **uncalibrated linear scores**, not probabilities. Training curves are in-sample, never generalisation evidence. [Classification reports](classification-models.md#artifacts-and-interpretation) cover shared outputs, privacy and limitations. Matplotlib is optional for chart rendering; without it, metrics/JSON/CSV/HTML remain available.

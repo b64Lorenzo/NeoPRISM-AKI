@@ -10,7 +10,7 @@ from src.preprocessing.parameters.extractor import extract_parameters
 
 
 def test_untimed_unphased_parameter_needs_no_operation_or_timestamp_config(tmp_path):
-    source = tmp_path / "synthetic.csv"
+    source = tmp_path / "ref_synthetic.csv"
     with source.open("w", newline="", encoding="utf8") as stream:
         writer = csv.writer(stream)
         writer.writerow(["procedure_name"])
@@ -28,7 +28,7 @@ timed = false
     )
     output = tmp_path / "extracted"
     result = extract_parameters([source], output, config)
-    with (output / "unphased/synthetic.csv").open(
+    with (output / "unphased/ref_synthetic.csv").open(
         newline="", encoding="utf8"
     ) as stream:
         rows = list(csv.DictReader(stream))
@@ -39,7 +39,7 @@ timed = false
 
 
 def test_timed_unphased_parameter_uses_declared_observation_origin(tmp_path):
-    source = tmp_path / "synthetic.csv"
+    source = tmp_path / "ref_synthetic.csv"
     source.write_text("unixtime,reading\n160,22\n100,21\n", encoding="utf8")
     config = tmp_path / "parameters.ini"
     config.write_text(
@@ -54,7 +54,7 @@ timed = true
     )
     output = tmp_path / "extracted"
     extract_parameters([source], output, config)
-    with (output / "unphased/synthetic.csv").open(
+    with (output / "unphased/ref_synthetic.csv").open(
         newline="", encoding="utf8"
     ) as stream:
         rows = list(csv.DictReader(stream))
@@ -67,7 +67,7 @@ timed = true
 
 
 def test_actual_unphased_extraction_cli_without_operation_markers(tmp_path):
-    source = tmp_path / "synthetic.csv"
+    source = tmp_path / "ref_synthetic.csv"
     source.write_text("procedure_name\nrepair\n", encoding="utf8")
     config = tmp_path / "parameters.ini"
     config.write_text("[settings]\n[parameter.anprocname]\nsource_fields=procedure_name\ntype=str\ntimed=false\n", encoding="utf8")
@@ -79,6 +79,6 @@ def test_actual_unphased_extraction_cli_without_operation_markers(tmp_path):
         cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=30, check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    with (output / "unphased/synthetic.csv").open(newline="", encoding="utf8") as stream:
+    with (output / "unphased/ref_synthetic.csv").open(newline="", encoding="utf8") as stream:
         rows = list(csv.DictReader(stream))
     assert [(r["parameter_id"], r["value"]) for r in rows] == [("anprocname", "repair")]

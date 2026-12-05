@@ -51,11 +51,15 @@ timed = true
     return path
 
 
-@pytest.mark.parametrize("grouping,expected", [("conservative", 2), ("numbered", 1)])
+@pytest.mark.parametrize("sharded", [False, True])
 def test_grouping_selection_is_consistent_across_extraction_and_inventory(
-    tmp_path, grouping, expected
+    tmp_path, sharded
 ):
     root = sources(tmp_path)
+    if sharded:
+        (root / "ref_14.csv").rename(root / "ref_13_part1.csv")
+    grouping = "ref"
+    expected = 1 if sharded else 2
     ini = config(tmp_path, grouping)
     assert load_config(ini).file_grouping == grouping
     result = extract_parameters([root], tmp_path / "extracted", ini)
@@ -64,7 +68,7 @@ def test_grouping_selection_is_consistent_across_extraction_and_inventory(
         encoding="utf8", newline=""
     ) as stream:
         identities = {row["patient_id"] for row in csv.DictReader(stream)}
-    assert identities == ({"ref_13", "ref_14"} if expected == 2 else {"ref"})
+    assert identities == ({"ref_13", "ref_14"} if expected == 2 else {"ref_13"})
     output = tmp_path / "headers"
     stats = write_csv_header_descriptions(
         [root], output, output / "headers.csv", output / "summary.md", grouping=grouping

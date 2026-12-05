@@ -33,11 +33,9 @@
   </xs:simpleType>
 
   <xs:simpleType name="FilenameGrouping">
-    <xs:annotation><xs:documentation>Default ref patient ID and optional positive file part; legacy conservative and numbered policies remain available.</xs:documentation></xs:annotation>
+    <xs:annotation><xs:documentation>Only ref_&lt;patient-id&gt;[_partN|_part_N].csv is supported. Bare numeric suffixes remain part of the patient ID; positive unpadded integers are shards only after an explicit _partN or _part_N marker.</xs:documentation></xs:annotation>
     <xs:restriction base="xs:token">
       <xs:enumeration value="ref"/>
-      <xs:enumeration value="conservative"/>
-      <xs:enumeration value="numbered"/>
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="ExactSourceField">
@@ -137,7 +135,7 @@
         <xs:annotation><xs:documentation>Output directory, distinct from other enabled model output directories.</xs:documentation></xs:annotation>
       </xs:element>
       <xs:element name="targetColumn" type="NonEmptyText">
-        <xs:annotation><xs:documentation>Target header; built-in models accept both aki_label and aki_stage.</xs:documentation></xs:annotation>
+        <xs:annotation><xs:documentation>Target header; built-in models accept aki_label, mortality_label, favourable_label, and aki_stage.</xs:documentation></xs:annotation>
       </xs:element>
       <xs:element name="features" type="Features">
         <xs:annotation><xs:documentation>One or more exact, unique feature headers in declared order.</xs:documentation></xs:annotation>

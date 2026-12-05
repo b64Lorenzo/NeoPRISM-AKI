@@ -9,9 +9,18 @@ from pathlib import Path
 from src.preprocessing.inputsModel.clinical_labels import (
     ClinicalLabelConfig,
     derive_labels,
-    select_operation_results,
+    select_operation_results,  # noqa: F401 — keep the legacy module re-export
 )
 from src.preprocessing.inputsModel.labels import parse_label
+from src.preprocessing.inputsModel.outcomes import (
+    EpisodeEvidence,
+    OutcomeConfig,
+    RecordedOutcomes,
+    assess_outcomes,
+    load_episode_evidence,
+    normalize_outcome,
+    select_recorded_outcomes,
+)
 from src.preprocessing.operation_metadata import load_operation_windows
 
 
@@ -22,6 +31,7 @@ class LabelSettings:
     column: str = 'aki_label'
     kind: str = 'binary'
     clinical: ClinicalLabelConfig = field(default_factory=ClinicalLabelConfig)
+    outcomes: OutcomeConfig = field(default_factory=OutcomeConfig)
 
 
 UNKNOWN = {'', 'unknown', 'undetermined', 'na', 'n/a', 'none', 'null', '?'}
@@ -63,6 +73,7 @@ def _read_evidence(path: Path | None, patients: list[str]) -> dict[str, str]:
 
 
 def _outcome(raw: str, kind: str) -> dict:
+    """Parse an external binary label or KDIGO stage into outcome fields."""
     value = raw.strip()
     if kind == 'kdigo_stage':
         if value.casefold() in UNKNOWN:
@@ -88,18 +99,17 @@ def _outcome(raw: str, kind: str) -> dict:
 
 
 def _unknown(reason: str) -> dict:
+    """Create an unresolved outcome record with the supplied reason."""
     return {'stage': None, 'binary_label': None, 'status': 'unknown', 'reason': reason}
 
 
 def _with_binary(result: dict) -> dict:
-    stage = result.get('stage')
-    binary = result.get('binary_label')
-    if binary is None and stage is not None:
-        binary = 1 if stage > 0 else -1
-    return {**result, 'binary_label': binary}
+    """Normalize signed/recorded renal targets without inventing severity."""
+    return normalize_outcome(result)
 
 
 def _read_external(extracted_dir: Path, patients: list[str], settings: LabelSettings):
+    """Read patient-level or operation-keyed labels from the configured CSV."""
     if settings.csv_path is None or not settings.csv_path.is_file():
         raise FileNotFoundError(
             f'External label CSV required by source={settings.source}: {settings.csv_path}. '
@@ -155,126 +165,90 @@ def _read_external(extracted_dir: Path, patients: list[str], settings: LabelSett
 
 
 def _select_operations(mapping: dict[int, dict], mode: str) -> dict:
-    if mode not in {'last', 'each', 'combined'}:
-        raise ValueError('Invalid postoperative_mode; choose last, each, or combined')
-    operations = {
-        key: _with_binary({**mapping[key], 'operation_id': key})
-        for key in sorted(mapping)
-    }
-    stages = [row['stage'] for row in operations.values() if row['stage'] is not None]
-    highest = max(stages, default=None)
-    assessed = sum(
-        row['stage'] is not None or row['binary_label'] is not None
-        for row in operations.values()
+    """Use the common independent-target selection policy for every source."""
+    return select_recorded_outcomes(mapping, mode)
+
+
+def _merge_renal(external: dict, clinical: dict, source: str) -> dict:
+    """Apply renal override/consensus without altering vital-status evidence."""
+    external, clinical = normalize_outcome(external), normalize_outcome(clinical)
+    if source == 'external':
+        return external
+    if source == 'creatinine':
+        return clinical
+    if source == 'external_override':
+        return external if external['B_i'] is not None else clinical
+    if external['B_i'] is not None and external['B_i'] == clinical['B_i']:
+        chosen = clinical if external['stage'] is None else external
+        return {**chosen, 'reason': 'external_and_creatinine_agree',
+                'aki_reason': 'external_and_creatinine_agree'}
+    return _unknown('missing_or_discordant_labels')
+
+
+def _record_operation(window, renal: dict, evidence: EpisodeEvidence, options: OutcomeConfig) -> dict:
+    """Attach independently recorded mortality and explicit reviewed provenance."""
+    renal = normalize_outcome(renal)
+    recorded = assess_outcomes(
+        window, evidence, aki=renal['B_i'], stage=renal['stage'],
+        aki_reason=renal['aki_reason'], stage_reason=renal['aki_stage_reason'],
+        mortality_window_hours=options.mortality_window_hours,
     )
-    metadata = {
-        'operations': operations,
-        'highest_observed_stage': highest,
-        'operation_count': len(operations),
-        'assessed_operations': assessed,
-        'postoperative_mode': mode,
-    }
-    if not operations:
-        chosen = _unknown('no_operations')
-    elif mode == 'each':
-        chosen = {
-            'stage': None, 'binary_label': None, 'status': 'per_operation',
-            'reason': 'operation_specific_results',
-        }
-    elif mode == 'last':
-        chosen = operations[max(operations)]
-    elif stages:
-        # Ordinal severity and binary AKI coverage are assessed independently.
-        selected = select_operation_results(operations, 'combined')
-        chosen = {key: selected[key] for key in ('stage', 'status', 'reason')}
-        binary_labels = [row['binary_label'] for row in operations.values()]
-        if all(label is not None for label in binary_labels):
-            chosen['binary_label'] = 1 if any(label == 1 for label in binary_labels) else -1
-            if chosen['stage'] is None:
-                chosen['status'] = 'determined'
-                chosen['reason'] = 'combined_operation_binary_labels'
-        else:
-            chosen['binary_label'] = (
-                None if chosen['stage'] is None else (1 if chosen['stage'] > 0 else -1)
-            )
-    elif all(row['binary_label'] is not None for row in operations.values()):
-        binary = 1 if any(row['binary_label'] == 1 for row in operations.values()) else -1
-        chosen = {
-            'stage': None, 'binary_label': binary, 'status': 'determined',
-            'reason': 'combined_operation_binary_labels',
-        }
-    else:
-        chosen = _unknown('incomplete_operation_assessment')
-    return {**chosen, **metadata}
-
-
-def _merge_operation_sources(external: dict[int, dict], clinical: dict[int, dict], source: str):
-    merged = {}
-    for operation_id in sorted(set(external) | set(clinical)):
-        ext = _with_binary(external.get(operation_id, _unknown('no_external_label')))
-        auto = _with_binary(clinical.get(operation_id, _unknown('no_clinical_label')))
-        if source == 'external_override':
-            chosen = ext if ext['binary_label'] is not None else auto
-        elif (ext['binary_label'] is not None and auto['binary_label'] is not None
-              and ext['binary_label'] == auto['binary_label']):
-            # A binary adjudication cannot manufacture an ordinal stage.
-            chosen = {**(auto if ext['stage'] is None else ext),
-                      'status': 'determined', 'reason': 'external_and_creatinine_agree'}
-        else:
-            chosen = _unknown('missing_or_discordant_labels')
-        merged[operation_id] = {**chosen, 'operation_id': operation_id}
-    return merged
+    return {**renal, **recorded.as_dict(), 'operation_id': window.operation_id,
+            'termination': evidence.termination,
+            'outcome_evidence_provenance': evidence.provenance,
+            'renal_followup_end_minutes': evidence.renal_followup_end_minutes,
+            'renal_negative_adequate': evidence.renal_negative_adequate,
+            'renal_maximum_ascertained': evidence.renal_maximum_ascertained,
+            'verified_death_minutes': evidence.verified_death_minutes,
+            'survival_verified_through_minutes': evidence.survival_verified_through_minutes,
+            'mortality_window_hours': options.mortality_window_hours}
 
 
 def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSettings):
+    """Resolve all episodes before selection, retaining each target's unknowns.
+
+    Patient-only external adjudication remains patient-only: it is never copied
+    onto several operations. Reviewed outcome evidence is always operation-keyed.
+    """
     if settings.source not in {'external', 'creatinine', 'external_override', 'consensus'}:
         raise ValueError('labels.source must be external, creatinine, external_override, or consensus')
     external_patient, external_operations, operation_keyed, windows = {}, {}, False, {}
     if settings.source != 'creatinine':
         external_patient, external_operations, operation_keyed, windows = _read_external(
-            Path(extracted_dir), patients, settings
-        )
-    if settings.clinical.postoperative_mode == 'each' and not operation_keyed and settings.source != 'creatinine':
+            Path(extracted_dir), patients, settings)
+    mode = settings.clinical.postoperative_mode
+    if mode == 'each' and not operation_keyed and settings.source != 'creatinine':
         raise ValueError('Per-operation labels require an operation_id column in the external label CSV')
-
-    clinical = derive_labels(extracted_dir, patients, settings.clinical) if settings.source != 'external' else {}
+    windows = windows or load_operation_windows(Path(extracted_dir), patients)
+    reviewed = load_episode_evidence(settings.outcomes.evidence_csv, windows)
+    clinical = (derive_labels(extracted_dir, patients, settings.clinical, reviewed)
+                if settings.source != 'external' else {})
+    modality = _read_evidence(settings.csv_path, patients)
     results = {}
-    evidence = _read_evidence(settings.csv_path, patients)
-    for pid in patients:
-        if settings.source == 'external' and operation_keyed:
-            labels = external_operations.get(pid, {})
-            operations = {
-                window.operation_id: labels.get(window.operation_id, _unknown('no_external_label'))
-                for window in windows[pid]
-            }
-            chosen = _select_operations(operations, settings.clinical.postoperative_mode)
-        elif settings.source == 'external':
-            chosen = external_patient.get(pid, _unknown('no_external_label'))
-        elif settings.source == 'creatinine':
-            chosen = _with_binary(clinical.get(pid, _unknown('no_clinical_label')))
-        elif operation_keyed:
-            clinical_result = clinical.get(pid, {})
-            auto = clinical_result.get('operations', {})
-            labels = external_operations.get(pid, {})
-            valid_ids = {window.operation_id for window in windows[pid]}
-            external_rows = {
-                operation_id: labels.get(operation_id, _unknown('no_external_label'))
-                for operation_id in valid_ids
-            }
-            chosen = _select_operations(
-                _merge_operation_sources(external_rows, auto, settings.source),
-                settings.clinical.postoperative_mode,
+    for patient in patients:
+        operations = {}
+        auto = clinical.get(patient, {}).get('operations', {})
+        for window in windows[patient]:
+            operation_id = window.operation_id
+            renal = _merge_renal(
+                external_operations.get(patient, {}).get(operation_id, _unknown('no_external_label')),
+                auto.get(operation_id, _unknown('no_clinical_label')), settings.source)
+            operations[operation_id] = _record_operation(
+                window, renal, reviewed.get((patient, operation_id), EpisodeEvidence()), settings.outcomes)
+        chosen = select_recorded_outcomes(operations, mode)
+        if not operation_keyed and settings.source != 'creatinine':
+            renal = _merge_renal(external_patient.get(patient, _unknown('no_external_label')),
+                                 clinical.get(patient, _unknown('no_clinical_label')), settings.source)
+            intraoperative_death = bool(chosen['operations']) and all(
+                row.get('termination') == 'intraoperative_death'
+                for row in chosen['operations'].values()
             )
-        else:
-            ext = external_patient.get(pid, _unknown('no_external_label'))
-            auto = _with_binary(clinical.get(pid, _unknown('no_clinical_label')))
-            if settings.source == 'external_override':
-                chosen = ext if ext['binary_label'] is not None else auto
-            elif (ext['binary_label'] is not None and auto['binary_label'] is not None
-                  and ext['binary_label'] == auto['binary_label']):
-                chosen = {**(auto if ext['stage'] is None else ext),
-                          'status': 'determined', 'reason': 'external_and_creatinine_agree'}
-            else:
-                chosen = _unknown('missing_or_discordant_labels')
-        results[pid] = {**_with_binary(chosen), 'aki_evidence': evidence[pid]}
+            recorded = RecordedOutcomes(
+                None if intraoperative_death else renal['B_i'], chosen['D_i'],
+                None if intraoperative_death else renal['stage'],
+                'intraoperative_death_nonassessable' if intraoperative_death else renal['aki_reason'],
+                'intraoperative_death_nonassessable' if intraoperative_death else renal['aki_stage_reason'],
+                chosen['mortality_reason'])
+            chosen = {**chosen, **recorded.as_dict()}
+        results[patient] = {**chosen, 'aki_evidence': modality[patient]}
     return results

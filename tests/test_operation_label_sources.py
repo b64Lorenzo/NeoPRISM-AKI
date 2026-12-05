@@ -116,7 +116,7 @@ def test_external_operation_id_must_exist_in_authoritative_index(tmp_path):
         ))
 
 
-def test_combined_binary_external_labels_remain_unknown_when_any_operation_is_missing(tmp_path):
+def test_combined_binary_external_positive_survives_unknown_operation(tmp_path):
     write_operations(tmp_path)
     external = tmp_path / 'adjudications.csv'
     write_external(external, ['p1,1,+1'])
@@ -133,7 +133,12 @@ def test_combined_binary_external_labels_remain_unknown_when_any_operation_is_mi
     )['p1']
 
     assert result['status'] == 'unknown'
-    assert result['binary_label'] is None
+    assert result['aki_status'] == 'determined'
+    assert result['binary_label'] == 1
+    assert result['B_i'] == 1
+    assert result['G_i'] == 0
+    assert result['stage'] is None
+    assert result['aki_stage_status'] == 'unknown'
     assert result['operations'][1]['binary_label'] == 1
     assert result['operations'][2]['binary_label'] is None
 
@@ -224,6 +229,76 @@ def test_combined_override_aggregates_binary_coverage_separately_from_stage(
 
     assert result['binary_label'] == 1
     assert result['stage'] is None
-    assert result['status'] == 'determined'
+    assert result['status'] == 'unknown'
+    assert result['aki_status'] == 'determined'
     assert result['highest_observed_stage'] == 0
+    assert result['G_i'] == 0
     assert [result['operations'][op]['binary_label'] for op in (1, 2)] == [1, -1]
+
+
+def test_combined_patient_label_does_not_override_intraoperative_death(tmp_path):
+    from src.preprocessing.inputsModel.outcomes import EVIDENCE_COLUMNS, OutcomeConfig
+
+    with (tmp_path / 'operations.csv').open('w', newline='', encoding='utf8') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['patient_id', 'operation_id', 'operation_start_minutes',
+                         'operation_end_minutes', 'postoperative_end_minutes'])
+        writer.writerow(['p1', 1, 0, 60, ''])
+    external = tmp_path / 'adjudications.csv'
+    external.write_text('patient_id,aki_label\np1,+1\n', encoding='utf8')
+    evidence = tmp_path / 'review.csv'
+    with evidence.open('w', newline='', encoding='utf8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=EVIDENCE_COLUMNS)
+        writer.writeheader()
+        writer.writerow({
+            'patient_id': 'p1', 'operation_id': 1,
+            'termination': 'intraoperative_death',
+            'renal_followup_end_minutes': '', 'renal_negative_adequate': '',
+            'renal_maximum_ascertained': '', 'verified_death_minutes': 60,
+            'survival_verified_through_minutes': '',
+            'provenance': 'synthetic intraoperative death review',
+        })
+
+    result = resolve_labels(
+        tmp_path, ['p1'], LabelSettings(
+            source='external', csv_path=external, kind='binary',
+            clinical=ClinicalLabelConfig(postoperative_mode='combined'),
+            outcomes=OutcomeConfig(mortality_window_hours=1, evidence_csv=evidence),
+        )
+    )['p1']
+
+    assert result['B_i'] is None
+    assert result['aki_status'] == 'unknown'
+    assert result['D_i'] == 1
+    assert result['G_i'] == 0
+
+
+def test_later_intraoperative_death_does_not_erase_patient_level_positive_in_combined(tmp_path):
+    from src.preprocessing.inputsModel.outcomes import EVIDENCE_COLUMNS, OutcomeConfig
+
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    external.write_text('patient_id,aki_label\np1,+1\n', encoding='utf8')
+    evidence = tmp_path / 'review.csv'
+    with evidence.open('w', newline='', encoding='utf8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=EVIDENCE_COLUMNS)
+        writer.writeheader()
+        writer.writerows([
+            {'patient_id': 'p1', 'operation_id': 1, 'termination': 'live',
+             'renal_followup_end_minutes': 300, 'provenance': 'synthetic live review'},
+            {'patient_id': 'p1', 'operation_id': 2, 'termination': 'intraoperative_death',
+             'verified_death_minutes': 360, 'provenance': 'synthetic later death review'},
+        ])
+
+    result = resolve_labels(
+        tmp_path, ['p1'], LabelSettings(
+            source='external', csv_path=external, kind='binary',
+            clinical=ClinicalLabelConfig(postoperative_mode='combined'),
+            outcomes=OutcomeConfig(mortality_window_hours=1, evidence_csv=evidence),
+        )
+    )['p1']
+
+    assert result['B_i'] == 1
+    assert result['D_i'] == 1
+    assert result['G_i'] == 0
+    assert all(row['B_i'] is None for row in result['operations'].values())

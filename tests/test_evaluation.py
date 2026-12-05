@@ -34,26 +34,32 @@ def test_confusion_matrix_rejects_ambiguous_or_invalid_inputs(truth, predicted, 
 
 
 def test_multiclass_report_preserves_undefined_metrics(tmp_path):
+    from src.models.evaluation.metrics import classification_metrics
     from src.models.evaluation.report import save_classification_report
 
+    calculated = classification_metrics(
+        [0, 0, 1, 2], [0, 1, 1, 1], labels=[0, 1, 2, 3]
+    )
+    assert calculated["accuracy"] == 0.5
+    assert calculated["per_class"][3]["recall"] is None
+    assert calculated["per_class"][2]["precision"] is None
     result = save_classification_report(
         tmp_path,
         [0, 0, 1, 2],
         [0, 1, 1, 1],
         labels=[0, 1, 2, 3],
     )
-    assert result["accuracy"] == 0.5
-    assert result["per_class"][3]["recall"] is None
-    assert result["per_class"][2]["precision"] is None
+    assert result["privacy_suppressed"] is True
+    assert result["accuracy"] is None
+    assert result["confusion_matrix"] == [[None] * 4 for _ in range(4)]
+    assert all(item["support"] is None for item in result["per_class"])
     assert json.loads((tmp_path / "metrics.json").read_text()) == result
     with (tmp_path / "confusion_matrix.csv").open(newline="") as stream:
         rows = list(csv.reader(stream))
     assert rows == [
         ["true/predicted", "0", "1", "2", "3"],
-        ["0", "1", "1", "0", "0"],
-        ["1", "0", "1", "0", "0"],
-        ["2", "0", "1", "0", "0"],
-        ["3", "0", "0", "0", "0"],
+        *[[label, "SUPPRESSED", "SUPPRESSED", "SUPPRESSED", "SUPPRESSED"]
+          for label in ("0", "1", "2", "3")],
     ]
     assert (tmp_path / "confusion_matrix.html").is_file()
 

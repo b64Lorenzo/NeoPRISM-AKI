@@ -29,6 +29,9 @@ _SAFE_FIELD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
 
 
 def _selected_fields(fields: Iterable[str]) -> tuple[str, ...]:
+    """Materialize exact source headers as a tuple; reject empty, blank or duplicate
+    selections.
+    """
     selected = tuple(fields)
     if not selected or any(
         not isinstance(field, str) or not field.strip() for field in selected
@@ -58,7 +61,7 @@ def field_markdown_names(fields: Iterable[str]) -> dict[str, str]:
 
 
 def field_report_names(fields: Iterable[str]) -> tuple[str, ...]:
-    """All selected-field outputs, including dynamically named Markdown files."""
+    """Return fixed CSV and per-field Markdown basenames required for the selected headers."""
     return (*FIELD_REPORTS, *field_markdown_names(fields).values())
 
 
@@ -80,6 +83,9 @@ def _write_markdown_reports(
     observations: Counter[str],
     unavailable: Counter[str],
 ) -> None:
+    """Write private per-field Markdown inventories from exact-value counts, file
+    coverage and unavailable-cell totals.
+    """
     for field, name in field_markdown_names(selected).items():
         keys = sorted(
             (key for key in counts if key[0] == field),
@@ -140,7 +146,7 @@ def write_field_reports(
     exclude_directory: str | Path | None = None,
     grouping: str | None = None,
 ) -> dict[str, int]:
-    """Stream all selected cells; preserve strings and duplicate-column positions."""
+    """Write literal selected-cell CSV/Markdown inventories and return scanned-file, selected-field and cell counts."""
     sources = tuple(Path(item).resolve() for item in inputs)
     selected = _selected_fields(fields)
     report_names = field_report_names(selected)
@@ -167,6 +173,9 @@ def write_field_reports(
 
 
 def _value_encoding(path: Path, header_encoding: str) -> str:
+    """Validate UTF-8 across the whole file, falling back to cp1252 when header
+    detection did not establish it already.
+    """
     if header_encoding == "cp1252":
         return header_encoding
     try:
@@ -186,6 +195,9 @@ def _stream_reports(
     output: Path,
     selected: tuple[str, ...],
 ) -> dict[str, int]:
+    """Stream selected literal cells into observation, value, summary and Markdown
+    reports; return file, field and observation counts.
+    """
     counts: Counter[tuple[str, str]] = Counter()
     value_files: dict[tuple[str, str], set[Path]] = defaultdict(set)
     matching_files: dict[str, set[Path]] = defaultdict(set)

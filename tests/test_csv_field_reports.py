@@ -160,7 +160,7 @@ def test_header_only_cli_never_runs_event_row_inventory(tmp_path, monkeypatch):
     from src.utils import logger
 
     monkeypatch.setattr(logger, "LOG_FILE", tmp_path / "pipeline.log")
-    source = tmp_path / "source.csv"
+    source = tmp_path / "ref_synthetic.csv"
     source.write_text('epic.EVENTS.EVENT\n"unread malformed row\n', encoding="utf8")
 
     def no_row_scan(*args, **kwargs):
@@ -183,7 +183,7 @@ def test_cli_extracts_only_explicitly_chosen_fields(tmp_path, monkeypatch):
     from src.utils import logger
 
     monkeypatch.setattr(logger, "LOG_FILE", tmp_path / "pipeline.log")
-    source = tmp_path / "source.csv"
+    source = tmp_path / "ref_synthetic.csv"
     write_csv(
         source,
         ["epic.EVENTS.EVENT", "unselected"],

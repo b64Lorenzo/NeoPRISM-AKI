@@ -11,6 +11,7 @@ from src.models.contracts import (
     METADATA_COLUMNS,
     OUTCOME_COLUMNS,
     TARGETS,
+    is_binary_target,
     is_forbidden_predictor,
 )
 
@@ -47,8 +48,9 @@ def select_evidence_cohort(rows, evidence_filter="all"):
 
 
 def read_matrix(path, *, target_column="aki_label", features=None, require_target=True):
+    """Read and validate a patient-feature matrix and selected target."""
     if target_column not in TARGETS:
-        raise ValueError("target_column must be aki_label or aki_stage")
+        raise ValueError("Unsupported target_column; expected one of: " + ", ".join(TARGETS))
     with Path(path).open(newline="", encoding="utf-8-sig") as stream:
         reader = csv.DictReader(stream)
         fields = reader.fieldnames or []
@@ -87,8 +89,9 @@ def read_matrix(path, *, target_column="aki_label", features=None, require_targe
 
 
 def split_rows(rows, fraction, seed, *, target_column="aki_label"):
+    """Create a seeded stratified patient split and count unlabeled rows."""
     if target_column not in TARGETS:
-        raise ValueError("target_column must be aki_label or aki_stage")
+        raise ValueError("Unsupported target_column; expected one of: " + ", ".join(TARGETS))
     if not isfinite(fraction) or not 0 < fraction < 1:
         raise ValueError("train_fraction must be in (0,1)")
     groups = {label: [] for label in TARGETS[target_column]}
@@ -99,7 +102,7 @@ def split_rows(rows, fraction, seed, *, target_column="aki_label"):
             excluded += 1
             continue
         if raw not in {str(label) for label in groups} | (
-            {"+1"} if target_column == "aki_label" else set()
+            {"+1"} if is_binary_target(target_column) else set()
         ):
             raise ValueError("Invalid target label for the selected target column")
         groups[int(raw)].append(row)
@@ -132,6 +135,7 @@ class Transformer:
 
     @classmethod
     def fit(cls, rows, features):
+        """Learn numeric imputation and category levels from training rows."""
         if not rows:
             raise ValueError("No training rows")
         specs = []
@@ -161,6 +165,7 @@ class Transformer:
         return cls(list(features), specs)
 
     def transform_one(self, row):
+        """Encode one row with the fitted numeric and categorical specifications."""
         result = []
         for key, spec in zip(self.features, self.specs):
             raw = (row.get(key) or "").strip()
@@ -178,13 +183,16 @@ class Transformer:
         return result
 
     def transform(self, rows):
+        """Encode multiple rows with the fitted feature specifications."""
         return [self.transform_one(row) for row in rows]
 
     def to_dict(self):
+        """Return feature names and fitted specifications for serialization."""
         return {"features": self.features, "specs": self.specs}
 
     @classmethod
     def from_dict(cls, data):
+        """Validate serialized transformer data and restore its settings."""
         if (
             not isinstance(data, dict)
             or not isinstance(data.get("features"), list)

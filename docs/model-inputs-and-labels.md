@@ -1,39 +1,76 @@
-# Patient-level model inputs and AKI outcome labels
+# Model inputs and labels
 
-## Location and contract
+`src/preprocessing/inputsModel/` aggregates **existing extraction CSVs**, not raw clinical files. It does not fit preprocessing statistics or models.
 
-`src/preprocessing/inputsModel/` contains `config.py`, `labels.py`, `builder.py` and `run.py`. The default patient-level stage reads the **existing extracted phase CSVs** and creates one row per original `patient_id`. A selected feature is named `phase/parameter_id`, e.g. `preoperative/bmi` or `intraoperative/heart_rate`. The parameter must exist in the extraction catalog.
+```mermaid
+flowchart LR
+  X[Extracted phase rows / operation index] --> F[Available phase/parameter features]
+  X --> O[Independent operation assessments]
+  E[Reviewed labels / evidence] --> O
+  F --> B[Patient or selected-operation matrix]
+  O --> B
+  O --> S[Operation-keyed sidecar]
+```
 
-The patient-level output is `results/inputsModel/patients_labeled.csv` with `patient_id`, configured feature columns, and `aki_label`, `aki_stage`, `label_status`, `label_reason`, and reviewed `aki_evidence` metadata. An unlabeled run writes `patients_unlabeled.csv` with the same feature columns and no target. `summary.json` records patient counts, missing feature counts, label counts, and the selected postoperative mode. When operation-scoped outcomes exist, `operation_labels.csv` keeps one row per patient-operation with each operation's result, status, reason, label source, mode, and highest observed stage; patient-only adjudications are never broadcast into it.
+## Configure and build
 
-For `[labels] postoperative_mode = each`, set extraction `[settings] operation_mode = independent` and `[settings] postoperative_mode = each`. The builder emits separate files under `results/inputsModel/operations/operation_NNN/`, each containing at most one row per original patient for that operation. `operation_labels.csv` keeps outcomes keyed by `(patient_id, operation_id)`. No combined/pooled multi-operation training matrix is created. Patients without the selected operation are excluded from that operation's table; preoperative features in each view remain the original pre-first-operation history.
+Copy [the example INI](../config/inputsModel.example.ini), preserve local files, and set:
 
-## Configuration
+| Section | Required decisions |
+|---|---|
+| `[paths]` | `input_directory`, `parameter_config`, `labels_csv` when used, `output_directory` |
+| `[features]` | Exact catalog `phase/parameter_id` names, `aggregation`, optional `cutoff_minutes` |
+| `[labels]` | `source`, `kind`, `column`, `postoperative_mode` |
+| `[clinical_aki]` | Explicit creatinine mappings, units, renal window, threshold profile and baseline when a creatinine-based source is enabled; [protocol](aki-labeling-protocol.md) |
+| `[outcomes]` | Optional `mortality_window_hours` (no default) and operation-keyed `evidence_csv` for reviewed follow-up/death evidence |
 
-Copy `config/inputsModel.example.ini` to `config/inputsModel.ini`. `[paths]` identifies the extracted CSV directory, `config/parameters.ini`, the adjudicated label CSV and output directory. `[features] parameter_ids` lists exact `phase/parameter_id` columns. `[features] aggregation` supports `patient_mean`, `patient_median`, `patient_min`, `patient_max`, `patient_first`, and `patient_last`. Categorical fields use the first or last nonempty observation, rather than a numeric mean. `cutoff_minutes` is optional; when set, intraoperative observations later than that elapsed minute are excluded, and postoperative predictors are prohibited.
+Input-builder relative paths resolve from the INI's **parent's parent**, not XML or arbitrary cwd. Review paths when relocating an INI.
 
-For `postoperative_mode = each`, the cutoff is measured from each selected operation's `operation_start_minutes` in its `operations.csv` view. Other patient-level modes use the shared extraction timeline. A missing operation start makes a configured per-operation cutoff invalid rather than silently treating all observations as beyond the cutoff.
+```bash
+uv run python -m src.cli inputs-model --config path/to/inputsModel.ini
+uv run python -m src.cli inputs-model --config path/to/inputsModel.ini --unlabeled
+```
 
-`[labels] postoperative_mode` supports `last` (default), `each`, and `combined`; this selection occurs only after independent operation windows have been assessed. `each` requires independent extraction views with matching extraction `postoperative_mode = each` and, for external, override, or consensus sources, an external CSV with `operation_id`.
+Numeric aggregation: `patient_mean|patient_median|patient_min|patient_max|patient_first|patient_last`. Categorical values use first nonempty, or last nonempty for `patient_last`. Empty feature cells remain empty; the builder never silently imputes.
 
-## Label protocol
+## Prediction time and analysis unit
 
-`data/labels/aki_labels.csv` has `patient_id,aki_label` for patient-level outcomes and may also provide `aki_stage` and reviewed `aki_evidence`. In binary mode: `-1` means **No AKI**; `+1` or `1` means **AKI**; an empty field means **unknown/not adjudicated**. Alternatively `kind = kdigo_stage` interprets clinically adjudicated `0,1,2,3` as binary `-1,+1,+1,+1`; `aki_stage` retains the ordinal stage for that source. A binary adjudication is not converted into an ordinal stage.
+- Canonical `preoperative/` can contain original before-first-operation history (blank `operation_id`) and later local-preoperative rows after confirmed transitions (the following operation's ID). Patient-level features intended to be available before operation 1 should use extractor `views/combined`; pointed at the canonical root, this builder aggregates every matching row and does not filter later local-preoperative intervals.
+- With `postoperative_mode=each`, the builder reads operation views: each matrix uses that operation's local-preoperative rows; operation 1 may also include before-first-operation history. Keep patient IDs and do not pool episode matrices without a patient-grouped split.
+- `cutoff_minutes` is finite/nonnegative. Patient-level modes use the common extraction clock; `each` measures elapsed minutes from the selected operation start. Missing indexed start invalidates a configured cutoff.
+- Cutoffs remove later/untimed intraoperative observations, but timestamps do not establish result availability. For preoperative prediction, exclude intraoperative features; operation duration is available only after complete boundaries are known. Untimed duration cannot establish early availability.
+- **Matrix:** `patient_id` + requested predictors +, when labeled, recorded `B_i`/`D_i`/`G_i`, signed labels, ordinal `aki_stage`, target status/reason fields and `aki_evidence`. Unknown target values are blank; raw bits are not model targets. In `each`, operation IDs and reviewed episode evidence stay in `operation_labels.csv`.
+- **Leakage guard:** the input builder blocks the mapped AKI-defining creatinine feature and rejects `postoperative/` features whether or not a cutoff is configured. Model-training/prediction readers and the XML registry additionally reject recognized outcome/assessment names, even if explicitly selected. These guards are name-based: custom aliases or arbitrary outcome/follow-up metadata may pass. Select only prediction-time-available predictors.
 
-Labels can be externally adjudicated or provisionally derived from extracted creatinine, depending on `[labels] source`. See [AKI labeling protocol](aki-labeling-protocol.md). For the intended postoperative 72-hour endpoint, a clinician-approved KDIGO/neonatal protocol must establish baseline creatinine, urine-output criteria, assessment window, data sufficiency and stage. Missing postoperative measurements do not imply stage 0. Operation labels require explicit `(patient_id, operation_id)` keys and are kept in a sidecar, not treated as new independent patients. Patient-only labels are never broadcast across operations. A binary-positive value is never substituted for ordinal stage 1.
+## Matrices and selection
 
-## Reviewed AKI-evidence metadata and filtering
+| Mode / artifact | Contract |
+|---|---|
+| `last` (default) / `combined` | `patients_labeled.csv`: one original patient per row; final operation or explicit combination of separately assessed results |
+| `each` | Extraction must use `operation_mode=independent`, `postoperative_mode=each`; matrices under `operations/operation_NNN/`, no pooled matrix |
+| `--unlabeled` | `patients_unlabeled.csv`: same feature schema, no clinical targets |
+| `operation_labels.csv` | All episode targets and reviewed evidence keyed by patient/operation; patient-only adjudications are never copied to episodes |
+| `summary.json` | Disclosure-controlled AKI counts and missingness, plus selected mode |
 
-`aki_evidence` is supplied as reviewed patient-level metadata in the label CSV. Accepted non-unknown tags are `scr`, `urine_output`, `either`, and `both`; matching trims whitespace and ignores case. Empty values and `unknown`, `undetermined`, `na`, `n/a`, `none`, `null`, `?`, or `nan` map to `unknown`. A patient without a reviewed row becomes `unknown`; conflicting tags for the same patient and any other nonempty tag are rejected. The builder does not infer a tag from measurement presence, missingness, field names, or other raw observations; the tag does not itself establish clinical adequacy.
+When switching between `each` and pooled modes, or between labeled and unlabeled builds, the builder refuses to proceed if patient-level tables from the prior mode remain. Move those tables aside or use a fresh output directory; the builder does not silently delete patient-level data.
 
-Model training accepts an opt-in `--evidence-filter` (XML `evidenceFilter`) with default `all`. `all` keeps all evidence tags, including `unknown`. Other filters use explicit tag matching: `scr` keeps `scr` and `both`; `urine_output` keeps `urine_output` and `both`; `either` keeps all four known tags; `both` keeps only `both`. Filtering occurs before the train/validation split; unknown evidence is excluded by each non-`all` filter. `aki_evidence` is metadata and cannot be selected as a predictor. Training outputs record the filter and evidence-exclusion count.
+`summary.json` applies five-count suppression. In `last`/`combined`, patient totals are null below five; mutually exclusive target counts are withheld together when any category is below five, and missingness cells are shown only when the population is safe and both missing and observed counts meet the threshold. In `each`, all population, missingness and outcome counts are withheld when multiple operation groups are emitted, because their overlap can reveal a small intersection even when each group has at least five patients. With one operation group, the usual five-count and complementary-cell rules apply. A JSON `null` means suppressed, not zero. The patient matrices and operation-label sidecar remain row-level data; this summary is not de-identification.
 
-Each trained model writes `cohort_summary.json`, grouped separately by binary label and ordinal stage; only groups present in the input are listed. It summarizes the original labeled matrix before evidence filtering and splitting, with numeric summaries (mean, median, sample standard deviation, min/max, Q1/Q3 and IQR), categorical counts, and missingness. A feature is summarized as numeric only when every observed value parses as a finite number; otherwise it is categorical. No units or clinical meanings are inferred. Quartiles use linear interpolation on sorted observed values; missingness percentages use all patients in the target group, while categorical percentages use observed values. Identifier-like feature names are omitted, including snake_case and camelCase aliases such as `patient_id`, `patientName`, and `medicalRecordNumber`; categorical values in cells with fewer than five observations are suppressed as a group, fields with over twenty categories are suppressed, and numeric statistics are suppressed when fewer than five values are observed. The JSON contains no patient IDs or row-level records. This is aggregate reporting with simple suppression, not a formal de-identification guarantee; review it under the applicable data-governance policy before sharing.
+Labeled matrices include recorded `B_i`/`D_i`/`G_i`, signed `aki_label`/`mortality_label`/`favourable_label`, ordinal `aki_stage`, target status/reason fields and the `aki_evidence` tag; unknowns stay blank. All four signed/ordinal labels are supported `target_column` values. Raw bits and assessment metadata are **not** targets. Operation-keyed review evidence remains in `operation_labels.csv`. Binary AKI positivity does not establish an ordinal stage. See [outcome semantics](aki-labeling-protocol.md).
 
-## Feature availability and leakage
+| `[labels].source` | Behaviour |
+|---|---|
+| `external` | Uses the configured AKI label; binary `-1`, `+1`/`1`, `no`/`yes` (including `No AKI`/`Yes AKI`), blank unknown; ordinal `0`–`3` |
+| `creatinine` | Derives provisional creatinine-only AKI labels using explicit `[clinical_aki]` assumptions |
+| `external_override` | Nonempty external AKI bit wins; otherwise use the creatinine result |
+| `consensus` | Keeps matching external/creatinine binary bits; discordant or missing values stay unknown. This is a software selection rule, not independent clinical review |
 
-Preoperative predictions should use only preoperative variables. End-of-operation predictions may include intraoperative summaries, including duration if both boundaries are known. Postoperative creatinine used to construct the AKI outcome must never be included as a predictor. The `cutoff_minutes` setting is a basic temporal filter; it does not reconstruct reporting/availability timestamps. For prospective sequential studies, enforce acquisition and availability time separately.
+`each` requires independent extraction views and operation-keyed external/override/consensus AKI labels. Operation IDs must match `operations.csv`; patient-only labels are never copied to episodes. `D_i` comes from reviewed vital-status evidence plus explicit `mortality_window_hours` (no default), not from the external AKI CSV. `G_i` follows both bits: `0` if either is `1`, `1` only if both are `0`, otherwise unknown.
 
-## Data quality
+## Reviewed modality filter
 
-The builder does not silently fill missing features. Empty feature cells remain empty in the matrix. During training, median imputation for numeric fields and a missing-category indicator are learned from the **training split only**. Unseen categorical values encode as no known category; do not treat this as clinically equivalent to a known reference category.
+`aki_evidence` in the label CSV is reviewed metadata: `scr`, `urine_output`, `either`, `both`; matching trims/case-folds. Empty/`unknown`/`undetermined`/`na`/`n/a`/`none`/`null`/`?`/`nan` map to unknown. Missing rows stay unknown; conflicting patient tags or other nonempty tags fail. No raw-data inference and no adequacy guarantee.
+
+Training `--evidence-filter` (XML `evidenceFilter`) applies **before splitting**: `all` includes unknown; `scr` keeps scr/both; `urine_output` keeps urine_output/both; `either` keeps all four known tags; `both` keeps only both. Outputs record filter/exclusion counts. This AKI-modality filter is opt-in, not mortality ascertainment.
+
+Frozen training transforms and privacy-aware aggregate reporting are described once in [classification](classification-models.md).

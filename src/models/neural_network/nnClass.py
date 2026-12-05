@@ -32,6 +32,9 @@ class MultiLayerPerceptron:
         loss=None,
         seed=2026,
     ):
+        """Validate network widths, task, activations, initializers, loss and seed;
+        defer parameter initialization until fitting.
+        """
         try:
             self.shape = [integer(width, "layer width") for width in shape]
         except TypeError as exc:
@@ -96,6 +99,9 @@ class MultiLayerPerceptron:
         self.history_ = []
 
     def _initialize(self, rng):
+        """Replace layer weights using the supplied RNG and configured zero, He or
+        Xavier scaling; reset every bias to zero.
+        """
         self.weights_, self.biases_ = [], []
         for fan_in, fan_out, method in zip(
             self.shape[:-1], self.shape[1:], self.init_methods
@@ -109,6 +115,9 @@ class MultiLayerPerceptron:
             self.biases_.append(np.zeros(fan_out, dtype=np.float64))
 
     def _forward(self, X):
+        """Propagate feature rows through fitted layers and return all activations,
+        including inputs, plus layer preactivations for backpropagation.
+        """
         activations, preactivations = [X], []
         for weights, biases, name in zip(
             self.weights_, self.biases_, self.activation_functions
@@ -119,6 +128,9 @@ class MultiLayerPerceptron:
         return activations, preactivations
 
     def _loss_and_gradients(self, X, targets):
+        """Return the configured loss and layer-ordered weight/bias gradients for a
+        feature batch and encoded classification or numeric regression targets.
+        """
         activations, preactivations = self._forward(X)
         error = activations[-1] - targets
         if self.loss == "cross_entropy":
@@ -147,6 +159,10 @@ class MultiLayerPerceptron:
     def fit(
         self, X, y, *, epochs=1000, learning_rate=0.01, batch_size=32, tolerance=0.0
     ):
+        """Validate row-aligned targets and train fresh seeded weights with minibatch
+        SGD; record epoch diagnostics, apply loss-improvement stopping and return
+        self.
+        """
         epochs, learning_rate, batch_size, tolerance = fit_parameters(
             epochs, learning_rate, batch_size, tolerance
         )
@@ -198,11 +214,17 @@ class MultiLayerPerceptron:
 
     @numerically_checked
     def inference(self, X):
+        """Return post-activation network outputs for feature rows, retaining a
+        two-dimensional output even for one output unit.
+        """
         if not hasattr(self, "weights_"):
             raise ValueError("Model must be fitted before prediction")
         return self._forward(features(X, self.n_features_in_, allow_empty=True))[0][-1]
 
     def predict(self, X):
+        """Return original class labels for classification or numeric regression
+        outputs, flattening only single-output regression.
+        """
         if self.classification:
             probabilities = self.predict_proba(X)
             return self.classes_[np.argmax(probabilities, axis=1)]
@@ -210,6 +232,9 @@ class MultiLayerPerceptron:
         return result[:, 0] if self.shape[-1] == 1 else result
 
     def predict_proba(self, X):
+        """Return classification probabilities in classes_ order, expanding a sigmoid
+        unit to two columns; reject regression models.
+        """
         if not self.classification:
             raise ValueError("Regression does not expose class probabilities")
         result = self.inference(X)
@@ -220,6 +245,9 @@ class MultiLayerPerceptron:
         )
 
     def to_dict(self):
+        """Validate and return a detached JSON-safe snapshot of fitted architecture,
+        task settings, classes, parameters and history.
+        """
         if not hasattr(self, "weights_"):
             raise ValueError("Model must be fitted before serialization")
         payload = {
@@ -242,6 +270,9 @@ class MultiLayerPerceptron:
 
     @classmethod
     def from_dict(cls, payload):
+        """Restore a version-one network after checking task settings, class labels,
+        input/layer dimensions, finite parameters and history.
+        """
         payload = artifact(
             payload,
             "mlp",

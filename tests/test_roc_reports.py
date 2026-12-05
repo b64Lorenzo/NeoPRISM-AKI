@@ -8,16 +8,18 @@ def test_binary_report_writes_score_based_roc_and_auc(tmp_path):
 
     result = save_classification_report(
         tmp_path,
-        [-1, -1, 1, 1],
-        [-1, 1, 1, 1],
+        [-1] * 10 + [1] * 10,
+        [-1] * 5 + [1] * 5 + [-1] * 5 + [1] * 5,
         labels=[-1, 1],
-        scores=[-2.0, 0.5, 0.5, 2.0],
+        scores=[-2.0] * 5 + [0.5] * 5 + [-0.5] * 5 + [2.0] * 5,
         score_kind="decision_score",
     )
 
-    assert result["roc_auc"] == 0.875
+    assert result["confusion_matrix"] == [[5, 5], [5, 5]]
+    assert result["roc_auc"] == 0.75
+    assert "privacy_suppressed" not in result
     assert result["roc"]["score_kind"] == "decision_score"
-    assert result["roc"]["macro_auc"] == 0.875
+    assert result["roc"]["macro_auc"] == 0.75
     assert (tmp_path / "roc_curve.html").is_file()
     assert "uncalibrated decision scores" in (tmp_path / "roc_curve.html").read_text().lower()
     assert json.loads((tmp_path / "metrics.json").read_text()) == result
@@ -45,15 +47,14 @@ def test_multiclass_report_writes_one_vs_rest_curves_and_macro_auc(tmp_path):
         score_kind="probability",
     )
 
+    assert result["privacy_suppressed"] is True
+    assert result["confusion_matrix"] == [[None] * 4 for _ in range(4)]
     assert result["roc"]["average"] == "macro_ovr"
-    assert [entry["label"] for entry in result["roc"]["per_class"]] == [0, 1, 2]
-    assert [entry["auc"] for entry in result["roc"]["per_class"]] == [1.0, 1.0, 1.0]
-    assert result["roc"]["macro_auc"] == 1.0
-    assert result["roc"]["undefined_labels"] == [3]
+    assert result["roc"]["suppressed"] is True
+    assert result["roc"]["per_class"] == []
     html = (tmp_path / "roc_curve.html").read_text().lower()
-    assert "stage 0" in html and "stage 1" in html and "stage 2" in html
-    assert "macro ovr auc" in html
-    assert "stage 3" not in html
+    assert "suppressed" in html
+    assert "stage 0" not in html and "stage 1" not in html
 
 
 def test_report_rejects_misaligned_or_nonfinite_scores(tmp_path):
@@ -133,17 +134,12 @@ def test_sparse_stage_report_preserves_declared_score_order(tmp_path, score_labe
         score_kind="probability",
     )
 
-    assert report["confusion_matrix"] == [
-        [0, 0, 0, 0],
-        [0, 2, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 2],
-    ]
-    assert report["roc_auc"] == 1.0
+    assert report["privacy_suppressed"] is True
+    assert report["confusion_matrix"] == [[None] * 4 for _ in range(4)]
+    assert report["roc_auc"] is None
     assert report["roc"]["average"] == "macro_ovr"
-    assert [entry["label"] for entry in report["roc"]["per_class"]] == [1, 3]
-    assert [entry["auc"] for entry in report["roc"]["per_class"]] == [1.0, 1.0]
-    assert report["roc"]["undefined_labels"] == [0, 2]
+    assert report["roc"]["suppressed"] is True
+    assert report["roc"]["per_class"] == []
     assert json.loads((tmp_path / "metrics.json").read_text()) == report
 
 
@@ -170,13 +166,14 @@ def test_report_reuses_single_pass_truth_for_metrics_and_roc(
     )
 
     assert report["labels"] == labels
-    assert report["confusion_matrix"] == [
-        [int(actual == predicted) for predicted in labels] for actual in labels
-    ]
-    assert report["accuracy"] == 1.0
+    assert report["privacy_suppressed"] is True
+    assert report["confusion_matrix"] == [[None] * len(labels) for _ in labels]
+    assert report["accuracy"] is None
     if with_scores:
-        assert report["roc_auc"] == 1.0
+        assert report["roc_auc"] is None
+        assert report["roc"]["suppressed"] is True
         assert (tmp_path / "roc_curve.html").is_file()
+        assert "suppressed" in (tmp_path / "roc_curve.html").read_text().lower()
     else:
         assert "roc" not in report
         assert not (tmp_path / "roc_curve.html").exists()

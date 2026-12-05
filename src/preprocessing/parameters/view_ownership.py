@@ -38,6 +38,7 @@ def assert_generated_path(output: Path, path: Path) -> None:
 
 
 def _allowed_file(name: str) -> bool:
+    """Return whether a manifest-relative path matches the generated-view filename schema."""
     parts = name.split("/")
     if parts[0] == "combined":
         tail = parts[1:]
@@ -59,6 +60,7 @@ def _allowed_file(name: str) -> bool:
 
 
 def _directories(names):
+    """Return every non-root parent directory needed by the supplied relative paths."""
     return {
         parent for name in names for parent in Path(name).parents
         if parent != Path(".")
@@ -66,11 +68,13 @@ def _directories(names):
 
 
 def _digest(path):
+    """Return the SHA-256 hexadecimal digest of a file's bytes."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _unique_object(pairs):
+    """Build a JSON object from key/value pairs and reject duplicate keys."""
     result = {}
     for key, value in pairs:
         if key in result:

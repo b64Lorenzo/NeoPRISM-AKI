@@ -24,6 +24,8 @@ SCHEMA_HINT = "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocat
 
 @dataclass(frozen=True)
 class ExtractionConfig:
+    """Configured extraction INI, output directory, input paths and run flag."""
+
     config: Path
     output_dir: Path
     inputs: tuple[Path, ...]
@@ -32,12 +34,16 @@ class ExtractionConfig:
 
 @dataclass(frozen=True)
 class PlottingConfig:
+    """Configured plotting INI and whether the pipeline should execute it."""
+
     config: Path
     run: bool = False
 
 
 @dataclass(frozen=True)
 class InputsModelConfig:
+    """Configured input-builder INI, unlabeled mode and execution flag."""
+
     config: Path
     unlabeled: bool = False
     run: bool = False
@@ -45,6 +51,8 @@ class InputsModelConfig:
 
 @dataclass(frozen=True)
 class CsvHeaderConfig:
+    """CSV-header inputs, report destination, selected fields, grouping and run flag."""
+
     output_dir: Path
     inputs: tuple[Path, ...]
     fields: tuple[str, ...] = ()
@@ -54,6 +62,8 @@ class CsvHeaderConfig:
 
 @dataclass(frozen=True)
 class PreprocessingConfig:
+    """Optional validated inventory, extraction, plotting and input-building stages."""
+
     extraction: ExtractionConfig | None = None
     plotting: PlottingConfig | None = None
     inputs_model: InputsModelConfig | None = None
@@ -62,6 +72,8 @@ class PreprocessingConfig:
 
 @dataclass(frozen=True)
 class ModelConfig:
+    """Validated model identity, data paths, target/features, split and execution settings."""
+
     id: str
     model_type: str
     input_matrix: Path
@@ -79,24 +91,36 @@ class PreparedModel(Protocol):
     """A registry-bound model whose options were validated before execution."""
 
     @property
-    def config(self) -> ModelConfig: ...
+    def config(self) -> ModelConfig:
+        """Return the validated configuration bound to this prepared model."""
+        ...
 
-    def execute(self) -> int | None: ...
+    def execute(self) -> int | None:
+        """Run the prepared model and return its exit status, or None for success."""
+        ...
 
 
 @dataclass(frozen=True)
 class PipelineConfig:
+    """Validated top-level XML path, optional preprocessing and prepared model steps."""
+
     path: Path
     preprocessing: PreprocessingConfig | None = None
     models: tuple[PreparedModel, ...] = ()
 
 
 class _NoDTDTreeBuilder(ET.TreeBuilder):
+    """ElementTree builder that rejects DTDs and processing instructions."""
+
     def doctype(self, name: str, pubid: str | None, system: str | None) -> NoReturn:
         # A parser callback also catches UTF-16 declarations before expansion.
+        """Reject every DTD declaration, including those decoded from UTF-16 XML."""
         raise ValueError("DTD declarations are not allowed in pipeline XML")
 
     def pi(self, target: str, text: str | None = None) -> NoReturn:
+        """Reject XML processing instructions rather than passing them to the tree
+        builder.
+        """
         raise ValueError("Processing instructions are not allowed in pipeline XML")
 
 
@@ -105,6 +129,8 @@ def _attributes(
     required: tuple[str, ...] = (),
     optional: tuple[str, ...] = (),
 ) -> None:
+    """Reject undeclared XML attributes and require nonblank values for required names.
+    """
     unknown = element.attrib.keys() - set(required) - set(optional)
     if unknown:
         raise ValueError(f"Unknown attribute on <{element.tag}>: {min(unknown)}")
@@ -113,6 +139,7 @@ def _attributes(
 
 
 def _attribute(element: ET.Element, name: str, default: str | None = None) -> str:
+    """Return a stripped attribute or its default; reject missing or blank values."""
     value = element.get(name, default)
     if value is None or not value.strip():
         raise ValueError(f"<{element.tag}> requires a nonempty {name} attribute")
@@ -124,6 +151,9 @@ def _children(
     order: tuple[str, ...] = (),
     repeated: tuple[str, ...] = (),
 ) -> dict[str, list[ET.Element]]:
+    """Group allowed XML children by tag while rejecting stray text, invalid order and
+    forbidden duplicates.
+    """
     if element.text and element.text.strip():
         raise ValueError(f"Unexpected text in <{element.tag}>")
     children: dict[str, list[ET.Element]] = {name: [] for name in order}
@@ -144,6 +174,9 @@ def _children(
 
 
 def _text(element: ET.Element, *, literal: bool = False) -> str:
+    """Return nonempty leaf-element text, preserving whitespace only in literal mode;
+    reject attributes and child elements.
+    """
     _attributes(element)
     if len(element):
         raise ValueError(f"<{element.tag}> must contain text only")
@@ -154,6 +187,7 @@ def _text(element: ET.Element, *, literal: bool = False) -> str:
 
 
 def _boolean(element: ET.Element, name: str, default: str = "false") -> bool:
+    """Parse an XML attribute as true/false or 1/0, rejecting other spellings."""
     value = _attribute(element, name, default)
     if value not in {"true", "false", "1", "0"}:
         raise ValueError(f"<{element.tag}> {name} must be true, false, 1 or 0")
@@ -161,6 +195,8 @@ def _boolean(element: ET.Element, name: str, default: str = "false") -> bool:
 
 
 def _path(value: str, base: Path) -> Path:
+    """Resolve an absolute path or a path relative to the XML configuration directory.
+    """
     path = Path(value)
     return (path if path.is_absolute() else base / path).resolve()
 
@@ -199,6 +235,9 @@ def parse_number(
 
 
 def _preprocessing(element: ET.Element, base: Path) -> PreprocessingConfig:
+    """Validate preprocessing XML entries and return typed stage settings with resolved
+    paths, without executing stages.
+    """
     _attributes(element)
     children = _children(
         element, ("csvHeader", "extraction", "plotting", "inputsModel")
@@ -258,6 +297,9 @@ def _preprocessing(element: ET.Element, base: Path) -> PreprocessingConfig:
 
 
 def _model(element: ET.Element, base: Path) -> tuple[ModelConfig, dict[str, str]]:
+    """Validate one model XML entry and return its common configuration plus raw
+    model-specific options.
+    """
     _attributes(element, ("id", "type"), ("run", "evidenceFilter"))
     identifier = _attribute(element, "id")
     model_type = _attribute(element, "type")
@@ -330,6 +372,9 @@ def _model(element: ET.Element, base: Path) -> tuple[ModelConfig, dict[str, str]
 def _models(
     element: ET.Element, base: Path, registry: ModelRegistry
 ) -> tuple[PreparedModel, ...]:
+    """Prepare model entries through the registry; reject duplicate IDs and shared
+    output directories among enabled models.
+    """
     _attributes(element)
     nodes = _children(element, ("model",), ("model",))["model"]
     models: list[PreparedModel] = []
@@ -354,7 +399,7 @@ def load_config(
     *,
     max_bytes: int = MAX_XML_BYTES,
 ) -> PipelineConfig:
-    """Validate XML and enabled model INIs, never clinical INIs or matrix files."""
+    """Parse XML into PipelineConfig, preflight enabled model INIs, and leave clinical INIs and matrices unopened."""
     if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
         raise ValueError("XML size limit must be a positive integer")
     path = Path(config_path).resolve()

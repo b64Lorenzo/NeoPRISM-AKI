@@ -13,6 +13,9 @@ from src.models.neural_network.nnUtils import features, integer, labels, real_nu
 
 
 def _fit_worker(model_type, x, y, constructor, fit_options):
+    """Fit a numerical model inside a Ray worker and return its portable payload with
+    worker process, runtime ID and Ray version provenance.
+    """
     import ray
 
     payload = fit_numeric(model_type, x, y, constructor, fit_options)

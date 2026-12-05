@@ -20,10 +20,13 @@ EVENT_FIELDS = ('epic.EVENTS.EVENT', 'epic.EVENT.name')
 MISSING = {'', 'na', 'n/a', 'null', 'none', 'nan'}
 
 def _md(value: object) -> str:
+    """Escape backslashes and table separators and flatten line breaks for Markdown
+    cells.
+    """
     return str(value).replace('\\', '\\\\').replace('|', '\\|').replace('\n', ' ').replace('\r', ' ')
 
 def write_event_reports(inputs, output_directory, *, grouping=DEFAULT_GROUPING, exclude_directory=None):
-    """Generate global event values and patient-by-event counts."""
+    """Write global and patient-level event CSVs plus a Markdown summary; return distinct values, event and patient counts."""
     out = Path(output_directory).resolve()
     files = discover_report_inputs(inputs, exclude_directory or out)
     validate_report_targets((Path(output_directory) / name for name in ("event_values.csv", "patient_events.csv", "event_values_summary.md")), files)

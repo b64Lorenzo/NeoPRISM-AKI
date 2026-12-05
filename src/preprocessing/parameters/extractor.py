@@ -18,7 +18,7 @@ from src.preprocessing.parameters.config import (
     ExtractionConfig,
     load_config,
 )
-from src.preprocessing.parameters.timeline import Timeline, build_timeline
+from src.preprocessing.parameters.timeline import Operation, Timeline, build_timeline
 from src.preprocessing.parameters.view_ownership import (
     assert_generated_path as _assert_generated_path,
 )
@@ -48,8 +48,14 @@ OUTPUT_FIELDS = [
 TRUE_VALUES = {"true", "yes", "1", "y"}
 FALSE_VALUES = {"false", "no", "0", "n"}
 
+OPERATION_METADATA_FIELDS = [
+    "operation_start_minutes", "operation_end_minutes", "postoperative_end_minutes",
+    "preoperative_start_minutes", "postoperative_transition_minutes", "transition_status",
+]
+
 
 def _normalise(value: object) -> str:
+    """Convert a value to case-folded text with leading, trailing and repeated whitespace removed."""
     return " ".join(str(value).strip().casefold().split())
 
 
@@ -170,6 +176,7 @@ def _row_timestamp(
     row: list[str],
     indexes: list[int],
 ) -> tuple[float, str] | None:
+    """Return the first valid Unix-seconds/UTC-ISO timestamp pair at a candidate row index, or None."""
     for index in indexes:
         if index >= len(row):
             continue
@@ -274,6 +281,7 @@ def _write_csv(
     path: Path,
     rows: list[dict[str, str]],
 ) -> None:
+    """Create a non-symlink destination and write parameter rows with the canonical CSV columns."""
     if path.is_symlink():
         raise ValueError("Output file cannot be a symbolic link")
 
@@ -300,6 +308,7 @@ def _write_table(
     fields: list[str],
     rows: list[dict],
 ) -> None:
+    """Create a non-symlink destination and write rows under the supplied CSV column names."""
     if path.is_symlink():
         raise ValueError("Output file cannot be a symbolic link")
 
@@ -322,9 +331,25 @@ def _write_table(
 
 
 def _elapsed_minutes(timestamp: float | None, origin: float | None) -> str:
+    """Format the timestamp's offset from origin in minutes, or return empty text if either is absent."""
     if timestamp is None or origin is None:
         return ""
     return format((timestamp - origin) / 60.0, ".12g")
+
+
+def _operation_metadata(operation: Operation | None, timeline: Timeline) -> dict[str, str]:
+    """Serialize local boundaries and evidence on the patient's common clock."""
+    attributes = ("start", "end", "postoperative_end", "preoperative_start", "postoperative_transition")
+    return {
+        **{
+            column: _elapsed_minutes(
+                getattr(operation, attribute) if operation is not None else None,
+                timeline.time_origin,
+            )
+            for column, attribute in zip(OPERATION_METADATA_FIELDS, attributes)
+        },
+        "transition_status": operation.transition_status if operation is not None else "unverified",
+    }
 
 
 def _view_roots(
@@ -332,6 +357,7 @@ def _view_roots(
     patient_results: list[tuple[str, tuple[Path, ...], dict, Timeline, list[dict]]],
     config: ExtractionConfig,
 ) -> list[tuple[int | None, Path]]:
+    """Return combined or per-operation view directories implied by the current timelines."""
     views_root = output / "views"
     operation_root = views_root / "operations"
     current_operation_ids = (
@@ -352,6 +378,7 @@ def _view_roots(
 
 
 def _view_output_files(view_roots, patient_results) -> set[Path]:
+    """Enumerate summary, operation and phase CSV paths that the selected views will write."""
     files = set()
     for selected_id, view_root in view_roots:
         files.update({view_root / "summary.csv", view_root / "operations.csv"})
@@ -363,7 +390,58 @@ def _view_output_files(view_roots, patient_results) -> set[Path]:
     return files
 
 
-def _write_views(output, patient_results, config, view_roots) -> None:
+def _view_rows(extracted, timeline, config, selected) -> dict[str, list[dict[str, str]]]:
+    """Select an analysis unit and derive features from only its eligible rows."""
+    from src.preprocessing.parameters.derivation import derive_patient_parameters
+
+    selected_id = selected.operation_id if selected is not None else None
+    last_id = timeline.operations[-1].operation_id if timeline.operations else None
+    result = {}
+    for phase in EXTRACTION_SCOPES:
+        rows = extracted[phase]
+        if phase == "preoperative":
+            rows = [
+                row for row in rows
+                if row.get("operation_id") == str(selected_id)
+                or (not row.get("operation_id") and selected_id in (None, 1))
+            ]
+        elif phase == "unphased":
+            rows = [] if selected is not None else rows
+        elif selected is not None:
+            rows = [row for row in rows if row.get("operation_id") == str(selected_id)]
+        elif phase == "postoperative" and config.postoperative_mode == "last":
+            rows = [row for row in rows if row.get("operation_id") == str(last_id)]
+        if selected is not None:
+            rows = [row for row in rows if row.get("value_origin") == "observed"]
+        result[phase] = list(rows)
+
+    if selected is not None:
+        origin = timeline.time_origin
+        derive_patient_parameters(result, config, {
+            "operation_start": selected.start,
+            "operation_end": selected.end,
+            "postoperative_end": selected.postoperative_end,
+            "preoperative_start_minutes": (
+                (selected.preoperative_start - origin) / 60.0
+                if selected.preoperative_start is not None and origin is not None else None
+            ),
+            "operation_start_minutes": (selected.start - origin) / 60.0 if origin is not None else None,
+            "selected_operation_id": selected_id,
+        })
+        for rows in result.values():
+            for row in rows:
+                if row.get("value_origin") != "observed":
+                    row["operation_id"] = str(selected_id)
+            rows.sort(key=lambda row: (
+                float(row["time_minutes"]) if row["time_minutes"] else float("-inf"),
+                row["parameter_id"], row["source_field"],
+            ))
+        if config.postoperative_mode == "last" and selected_id != last_id:
+            result["postoperative"] = []
+    return result
+
+
+def _write_views(output, patient_results, config, view_roots, prepared_rows) -> None:
     """Write preflighted analysis views while retaining canonical source files."""
     for selected_id, view_root in view_roots:
         _assert_generated_path(output, view_root)
@@ -380,75 +458,12 @@ def _write_views(output, patient_results, config, view_roots) -> None:
             ):
                 continue
 
-            last_id = timeline.operations[-1].operation_id if timeline.operations else None
             selected = next(
                 (operation for operation in timeline.operations if operation.operation_id == selected_id),
                 None,
             ) if selected_id is not None else None
-            view_rows = {}
-            for phase in EXTRACTION_SCOPES:
-                rows = extracted[phase]
-                if phase == "preoperative":
-                    selected_rows = list(rows)
-                elif phase == "unphased":
-                    selected_rows = [] if selected_id is not None else list(rows)
-                elif selected_id is not None:
-                    selected_rows = [
-                        row for row in rows
-                        if row.get("operation_id") == str(selected_id)
-                    ]
-                    if phase == "intraoperative" and selected is not None:
-                        from src.preprocessing.parameters.derivation import (
-                            DerivationContext,
-                            get_derivation,
-                        )
-
-                        context = DerivationContext(
-                            extracted,
-                            {
-                                "operation_start": selected.start,
-                                "operation_end": selected.end,
-                            },
-                        )
-                        for parameter in config.parameters:
-                            if (
-                                parameter.derive != "operation_duration"
-                                or phase not in parameter.phases
-                                or any(row["parameter_id"] == parameter.id for row in selected_rows)
-                            ):
-                                continue
-                            value = get_derivation(parameter.derive)(context, parameter)
-                            if value is not None:
-                                selected_rows.append({
-                                    "time_minutes": value.time_minutes,
-                                    "parameter_id": parameter.id,
-                                    "value": format(value.value, ".12g"),
-                                    "unit": parameter.unit,
-                                    "type": parameter.type,
-                                    "source_field": value.source_field,
-                                    "value_origin": value.origin,
-                                    "operation_id": str(selected_id),
-                                })
-                        selected_rows.sort(
-                            key=lambda row: (
-                                float(row["time_minutes"])
-                                if row["time_minutes"] else float("-inf"),
-                                row["parameter_id"],
-                                row["source_field"],
-                            )
-                        )
-                    if phase == "postoperative" and config.postoperative_mode == "last" and selected_id != last_id:
-                        selected_rows = []
-                elif phase == "postoperative" and config.postoperative_mode == "last":
-                    selected_rows = [
-                        row for row in rows
-                        if row.get("operation_id") == str(last_id)
-                    ] if last_id is not None else []
-                elif phase == "intraoperative":
-                    selected_rows = list(rows)
-                else:
-                    selected_rows = [row for row in rows if row.get("operation_id")]
-                view_rows[phase] = selected_rows
+            view_rows = prepared_rows[(selected_id, patient_id)]
+            for phase, selected_rows in view_rows.items():
                 output_path = view_root / phase / f"{patient_id}.csv"
                 _assert_generated_path(output, output_path)
                 _write_csv(output_path, selected_rows)
@@ -459,9 +474,7 @@ def _write_views(output, patient_results, config, view_roots) -> None:
                     {
                         "patient_id": patient_id,
                         "operation_id": operation.operation_id,
-                        "operation_start_minutes": _elapsed_minutes(operation.start, timeline.time_origin),
-                        "operation_end_minutes": _elapsed_minutes(operation.end, timeline.time_origin),
-                        "postoperative_end_minutes": _elapsed_minutes(operation.postoperative_end, timeline.time_origin),
+                        **_operation_metadata(operation, timeline),
                         "complete": "true" if operation.end is not None else "false",
                     }
                 )
@@ -477,18 +490,7 @@ def _write_views(output, patient_results, config, view_roots) -> None:
                     "selected_operation_id": selected_id if selected_id is not None else "",
                     "operation_mode": config.operation_mode,
                     "postoperative_mode": config.postoperative_mode,
-                    "operation_start_minutes": _elapsed_minutes(
-                        summary_operation.start if summary_operation is not None else None,
-                        timeline.time_origin,
-                    ),
-                    "operation_end_minutes": _elapsed_minutes(
-                        summary_operation.end if summary_operation is not None else None,
-                        timeline.time_origin,
-                    ),
-                    "postoperative_end_minutes": _elapsed_minutes(
-                        summary_operation.postoperative_end if summary_operation is not None else None,
-                        timeline.time_origin,
-                    ),
+                    **_operation_metadata(summary_operation, timeline),
                     **{f"{phase}_rows": len(view_rows[phase]) for phase in EXTRACTION_SCOPES},
                 }
             )
@@ -500,8 +502,8 @@ def _write_views(output, patient_results, config, view_roots) -> None:
             [
                 "patient_id", "time_origin_kind", "admission_status", "operation_count",
                 "original_operation_count", "selected_operation_id", "operation_mode",
-                "postoperative_mode", "operation_start_minutes", "operation_end_minutes",
-                "postoperative_end_minutes", "preoperative_rows", "intraoperative_rows",
+                "postoperative_mode", *OPERATION_METADATA_FIELDS,
+                "preoperative_rows", "intraoperative_rows",
                 "postoperative_rows", "unphased_rows",
             ],
             summary_rows,
@@ -511,8 +513,7 @@ def _write_views(output, patient_results, config, view_roots) -> None:
         _write_table(
             operations_path,
             [
-                "patient_id", "operation_id", "operation_start_minutes",
-                "operation_end_minutes", "postoperative_end_minutes", "complete",
+                "patient_id", "operation_id", *OPERATION_METADATA_FIELDS, "complete",
             ],
             operations_rows,
         )
@@ -612,19 +613,14 @@ def extract_patient(
                 operation_id = str(operation_number) if operation_number is not None else ""
 
             else:
-                # An untimed *parameter* may occur in timestamped CSV rows.
-                # Do not use a known post-start observation as a pre-op
-                # feature. Rows without a timestamp remain eligible for
-                # explicit static demographics (and derivation).
-                if (
-                    stamp is not None
-                    and first_operation is not None
-                    and stamp[0] >= first_operation.start
+                # Untimed output does not erase a known acquisition boundary.
+                if stamp is not None and first_operation is not None and (
+                    actual_phase is None or actual_phase[0] != "preoperative"
                 ):
                     continue
                 target_phase = "preoperative"
                 timestamp_text = ""
-                operation_id = ""
+                operation_id = str(actual_phase[1]) if actual_phase is not None and actual_phase[1] is not None else ""
 
             for index in selected[parameter.id]:
                 if index >= len(row):
@@ -706,8 +702,17 @@ def extract_patient(
             first_operation.postoperative_end if first_operation is not None else None
         ),
         "operation_duration_minutes": duration_minutes,
+        "preoperative_start_minutes": None,
+        "operation_start_minutes": 0.0 if first_operation is not None else None,
+        "selected_operation_id": None,
     }
-    derive_patient_parameters(extracted, config, derivation_boundaries)
+    derivation_rows = {phase: list(rows) for phase, rows in extracted.items()}
+    derivation_rows["preoperative"] = [
+        row for row in extracted["preoperative"] if not row.get("operation_id")
+    ]
+    derive_patient_parameters(derivation_rows, config, derivation_boundaries)
+    for phase, rows in derivation_rows.items():
+        extracted[phase].extend(row for row in rows if row.get("value_origin") != "observed")
 
     for phase in EXTRACTION_SCOPES:
         extracted[phase].sort(
@@ -752,6 +757,16 @@ def extract_parameters(
         patient_results.append((patient_id, paths, extracted, timeline, manifest))
 
     view_roots = _view_roots(output, patient_results, config)
+    prepared_rows = {}
+    for selected_id, _ in view_roots:
+        for patient_id, _, extracted, timeline, _ in patient_results:
+            selected = next(
+                (operation for operation in timeline.operations if operation.operation_id == selected_id),
+                None,
+            )
+            if selected_id is not None and selected is None:
+                continue
+            prepared_rows[(selected_id, patient_id)] = _view_rows(extracted, timeline, config, selected)
     view_files = _view_output_files(view_roots, patient_results)
     owned_view_files = prepare_view_outputs(output, view_files)
 
@@ -815,15 +830,7 @@ def extract_parameters(
                 {
                     "patient_id": patient_id,
                     "operation_id": operation.operation_id,
-                    "operation_start_minutes": _elapsed_minutes(
-                        operation.start, timeline.time_origin
-                    ),
-                    "operation_end_minutes": _elapsed_minutes(
-                        operation.end, timeline.time_origin
-                    ),
-                    "postoperative_end_minutes": _elapsed_minutes(
-                        operation.postoperative_end, timeline.time_origin
-                    ),
+                    **_operation_metadata(operation, timeline),
                     "complete": "true" if operation.end is not None else "false",
                 }
             )
@@ -838,18 +845,7 @@ def extract_parameters(
                 "operation_count": timeline.operation_count,
                 "operation_mode": config.operation_mode,
                 "postoperative_mode": config.postoperative_mode,
-                "operation_start_minutes": _elapsed_minutes(
-                    first_operation.start if first_operation is not None else None,
-                    timeline.time_origin,
-                ),
-                "operation_end_minutes": _elapsed_minutes(
-                    first_operation.end if first_operation is not None else None,
-                    timeline.time_origin,
-                ),
-                "postoperative_end_minutes": _elapsed_minutes(
-                    first_operation.postoperative_end if first_operation is not None else None,
-                    timeline.time_origin,
-                ),
+                **_operation_metadata(first_operation, timeline),
                 "preoperative_rows": counts["preoperative"],
                 "intraoperative_rows": counts["intraoperative"],
                 "postoperative_rows": counts["postoperative"],
@@ -873,9 +869,7 @@ def extract_parameters(
             "operation_count",
             "operation_mode",
             "postoperative_mode",
-            "operation_start_minutes",
-            "operation_end_minutes",
-            "postoperative_end_minutes",
+            *OPERATION_METADATA_FIELDS,
             "preoperative_rows",
             "intraoperative_rows",
             "postoperative_rows",
@@ -889,9 +883,7 @@ def extract_parameters(
         [
             "patient_id",
             "operation_id",
-            "operation_start_minutes",
-            "operation_end_minutes",
-            "postoperative_end_minutes",
+            *OPERATION_METADATA_FIELDS,
             "complete",
         ],
         operations_rows,
@@ -910,7 +902,7 @@ def extract_parameters(
         manifest_rows,
     )
 
-    _write_views(output, patient_results, config, view_roots)
+    _write_views(output, patient_results, config, view_roots, prepared_rows)
     reconcile_view_outputs(output, view_files, owned_view_files)
 
     return {

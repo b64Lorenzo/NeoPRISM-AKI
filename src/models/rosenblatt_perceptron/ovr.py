@@ -9,6 +9,9 @@ class RosenblattOneVsRest:
     """Independent binary Rosenblatt models with raw scores per class."""
 
     def __init__(self, classes, models):
+        """Bind distinct integer classes to matching-width binary perceptrons,
+        preserving the supplied class order.
+        """
         classes = tuple(classes)
         if any(type(label) is not int for label in classes):
             raise ValueError("One-vs-rest classes must be integers")
@@ -25,9 +28,14 @@ class RosenblattOneVsRest:
             raise ValueError("One-vs-rest models must have matching feature widths")
 
     def decision_function(self, rows):
+        """Return each feature row's raw perceptron scores in the declared class order.
+        """
         return [[model.score(row) for model in self.models] for row in rows]
 
     def predict(self, rows):
+        """Return the class with the largest raw score per feature row, breaking ties by
+        declared class order.
+        """
         scores = self.decision_function(rows)
         return [
             self.classes[max(range(len(row)), key=row.__getitem__)]
@@ -35,6 +43,7 @@ class RosenblattOneVsRest:
         ]
 
     def to_dict(self):
+        """Return classes and model parameters, with each weight list aliasing its perceptron's mutable weights."""
         return {
             "classes": list(self.classes),
             "models": [
@@ -49,6 +58,9 @@ class RosenblattOneVsRest:
 
     @classmethod
     def from_dict(cls, payload):
+        """Rebuild a class-ordered ensemble from saved finite weights, biases and
+        thresholds; reject malformed payloads.
+        """
         try:
             if not isinstance(payload, dict):
                 raise TypeError
@@ -73,7 +85,7 @@ class RosenblattOneVsRest:
 
 
 def train_one_vs_rest(X, y, classes, *, epochs=100, threshold=0.0, clamped=False):
-    """Train one binary model per declared class, retaining raw decision scores."""
+    """Fit one signed Perceptron per class and return the ordered ensemble with each model's training statistics."""
     X, y, classes = list(X), list(y), list(classes)
     if len(X) != len(y) or not X or not classes:
         raise ValueError("Training requires nonempty aligned examples and classes")

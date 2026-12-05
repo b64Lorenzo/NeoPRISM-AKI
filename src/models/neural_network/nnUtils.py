@@ -8,10 +8,13 @@ import numpy as np
 
 
 def numerically_checked(method):
-    """Fail on arithmetic overflow instead of returning a silently invalid model."""
+    """Wrap an operation so NumPy overflow, invalid and division errors become diagnostic ValueError exceptions."""
 
     @wraps(method)
     def checked(*args, **kwargs):
+        """Call the wrapped method with NumPy overflow, invalid and division errors
+        promoted to a diagnostic ValueError.
+        """
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
                 return method(*args, **kwargs)
@@ -30,6 +33,9 @@ def log_softmax(logits):
 
 
 def integer(value, name, minimum=1):
+    """Return an integer at least the configured minimum; reject booleans and noninteger
+    types.
+    """
     if (
         isinstance(value, (bool, np.bool_))
         or not isinstance(value, (int, np.integer))
@@ -40,6 +46,9 @@ def integer(value, name, minimum=1):
 
 
 def real_number(value, name, *, positive=False):
+    """Return a finite nonnegative float, optionally strictly positive; reject booleans
+    and nonreal values.
+    """
     from numbers import Real
 
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
@@ -53,6 +62,9 @@ def real_number(value, name, *, positive=False):
 
 
 def fit_parameters(epochs, learning_rate, batch_size, tolerance):
+    """Validate and return epochs, positive learning rate, batch size and nonnegative
+    stopping tolerance in training order.
+    """
     return (
         integer(epochs, "epochs"),
         real_number(learning_rate, "learning_rate", positive=True),
@@ -62,6 +74,9 @@ def fit_parameters(epochs, learning_rate, batch_size, tolerance):
 
 
 def float_array(value, name):
+    """Convert real numeric array-like values to finite float64, rejecting nonnumeric
+    dtypes, conversion errors and nonfinite entries.
+    """
     try:
         array = np.asarray(value)
         if array.dtype.kind not in "biuf":
@@ -75,6 +90,9 @@ def float_array(value, name):
 
 
 def features(X, n_features=None, *, allow_empty=False):
+    """Validate a finite two-dimensional feature matrix with nonzero width and optional
+    expected width; allow zero rows only when requested.
+    """
     X = float_array(X, "X")
     if X.ndim != 2 or X.shape[1] == 0 or (not allow_empty and X.shape[0] == 0):
         raise ValueError("X must be a nonempty two-dimensional feature matrix")
@@ -84,6 +102,9 @@ def features(X, n_features=None, *, allow_empty=False):
 
 
 def labels(y, n_samples=None):
+    """Validate nonempty one-dimensional, optionally row-aligned homogeneous labels and
+    return int64 integers or lossless object-backed strings.
+    """
     try:
         array = np.asarray(y, dtype=object)
     except (TypeError, ValueError) as exc:
@@ -112,6 +133,9 @@ def labels(y, n_samples=None):
 
 
 def encode_labels(y, n_samples):
+    """Return sorted unique classes and per-sample integer indices; require aligned
+    labels with at least two classes.
+    """
     classes, encoded = np.unique(labels(y, n_samples), return_inverse=True)
     if len(classes) < 2:
         raise ValueError("Classification requires at least two distinct classes")
@@ -137,6 +161,9 @@ def artifact(payload, model_type, fields):
 
 
 def saved_classes(value, count=None):
+    """Validate saved labels as a sorted unique list of at least two classes, optionally
+    matching a required output count.
+    """
     if not isinstance(value, list):
         raise ValueError("Saved classes must be a list")
     classes = labels(value)
@@ -148,6 +175,9 @@ def saved_classes(value, count=None):
 
 
 def saved_parameter(value, shape, name):
+    """Return a detached finite float64 parameter array of the required shape; reject
+    nonlists and boolean elements.
+    """
     if not isinstance(value, list):
         raise ValueError(f"{name} must be a numeric list")
     array = float_array(value, name)
@@ -159,6 +189,9 @@ def saved_parameter(value, shape, name):
 
 
 def saved_history(value, classification):
+    """Validate and copy nonempty consecutive epoch diagnostics, requiring nonnegative
+    loss and task-appropriate accuracy values.
+    """
     if not isinstance(value, list) or not value:
         raise ValueError("Saved history must be a nonempty list")
     history = []

@@ -23,7 +23,7 @@ def write_rows(path, rows):
         writer.writerows(rows)
 
 
-def setup_builder(root):
+def setup_builder(root, patient_count=2):
     (root / 'config').mkdir()
     (root / 'results/parameters').mkdir(parents=True)
     (root / 'data/labels').mkdir(parents=True)
@@ -69,30 +69,44 @@ column = aki_stage
 source = external
 postoperative_mode = each
 ''', encoding='utf8')
-    (root / 'data/labels/aki_labels.csv').write_text(
-        'patient_id,operation_id,aki_stage\np1,1,2\np1,2,0\np2,1,1\n', encoding='utf8'
-    )
+    patients = [(f'p{i}', i + 4) for i in range(1, patient_count + 1)]
+    stages = {'p1': 2, 'p2': 1, 'p3': 0, 'p4': 1, 'p5': 0}
+    label_rows = ['patient_id,operation_id,aki_stage\n']
+    label_rows.extend(f'{patient},1,{stages[patient]}\n' for patient, _ in patients)
+    label_rows.append('p1,2,0\n')
+    (root / 'data/labels/aki_labels.csv').write_text(''.join(label_rows), encoding='utf8')
 
     canonical = root / 'results/parameters'
     (canonical / 'operations.csv').write_text(
         'patient_id,operation_id,operation_start_minutes,operation_end_minutes,postoperative_end_minutes\n'
-        'p1,1,0,60,300\np1,2,300,360,500\np2,1,0,60,300\n',
+        + ''.join(f'{patient},1,0,60,300\n' for patient, _ in patients)
+        + 'p1,2,300,360,500\n',
         encoding='utf8',
     )
     (canonical / 'summary.csv').write_text(
-        'patient_id,operation_count\np1,2\np2,1\n', encoding='utf8'
+        'patient_id,operation_count\n'
+        + ''.join(f'{patient},{2 if patient == "p1" else 1}\n' for patient, _ in patients),
+        encoding='utf8',
     )
-    for patient, age in [('p1', 5), ('p2', 6)]:
+    for patient, age in patients:
         write_rows(canonical / 'preoperative' / f'{patient}.csv', [{
             'time_minutes': '', 'parameter_id': 'age', 'value': age,
             'unit': 'months', 'type': 'numeric', 'source_field': 'epic.age',
             'value_origin': 'observed', 'operation_id': '',
         }])
 
-    for operation_id, patient_rows in {
-        1: {'p1': (5, 10, 1.8), 'p2': (6, 11, 1.5)},
+    operation_patient_rows = {
+        1: {
+            patient: (
+                age,
+                10 + index,
+                1.8 if patient == 'p1' else 1.5 if patient == 'p2' else 1.2,
+            )
+            for index, (patient, age) in enumerate(patients)
+        },
         2: {'p1': (5, 20, 1.0)},
-    }.items():
+    }
+    for operation_id, patient_rows in operation_patient_rows.items():
         view = canonical / 'views/operations' / f'operation_{operation_id:03d}'
         for patient, (age, pulse, creatinine) in patient_rows.items():
             write_rows(view / 'preoperative' / f'{patient}.csv', [{
@@ -150,8 +164,122 @@ def test_each_mode_writes_separate_patient_tables_and_operation_label_sidecar(tm
         ('p1', '1', '2'), ('p2', '1', '1'), ('p1', '2', '0'),
     ]
     summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
-    assert summary['operation_tables']['1']['patients'] == 2
-    assert summary['operation_tables']['2']['patients'] == 1
+    assert summary['operation_tables']['1']['patients'] is None
+    assert summary['operation_tables']['2']['patients'] is None
+
+
+@pytest.mark.parametrize('postoperative_mode', ['each', 'combined'])
+@pytest.mark.parametrize('patient_count', [1, 2, 3, 4])
+def test_small_cohort_summary_suppresses_exact_counts(
+    tmp_path, postoperative_mode, patient_count
+):
+    config = setup_builder(tmp_path, patient_count=patient_count)
+    if postoperative_mode == 'combined':
+        config_path = tmp_path / 'config/inputsModel.ini'
+        config_path.write_text(
+            config_path.read_text(encoding='utf8').replace(
+                'postoperative_mode = each', 'postoperative_mode = combined'
+            ),
+            encoding='utf8',
+        )
+        config = load_config(config_path)
+
+    report = build(config)
+    summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
+    for output in (report, summary):
+        assert output['patients'] is None
+        assert output['missing_by_feature'] == {feature: None for feature in config.features}
+        assert output['labeled_no_aki'] is None
+        assert output['labeled_aki'] is None
+        assert output['unlabeled_patients'] is None
+        if postoperative_mode == 'each':
+            assert output['unique_patients'] is None
+            assert all(
+                table['patients'] is None
+                and table['labeled_no_aki'] is None
+                and table['labeled_aki'] is None
+                and table['unlabeled_patients'] is None
+                for table in output['operation_tables'].values()
+            )
+
+
+def test_summary_reports_population_total_at_five_but_withholds_small_cells(tmp_path):
+    config = setup_builder(tmp_path, patient_count=5)
+    config_path = tmp_path / 'config/inputsModel.ini'
+    config_path.write_text(
+        config_path.read_text(encoding='utf8').replace(
+            'postoperative_mode = each', 'postoperative_mode = combined'
+        ),
+        encoding='utf8',
+    )
+    config = load_config(config_path)
+
+    report = build(config)
+
+    assert report['patients'] == 5
+    assert report['labeled_no_aki'] is None
+    assert report['labeled_aki'] is None
+    assert report['unlabeled_patients'] is None
+    assert report['missing_by_feature'] == {feature: None for feature in config.features}
+
+
+def test_each_mode_suppresses_counts_for_five_person_groups_with_one_overlap(tmp_path):
+    config = setup_builder(tmp_path, patient_count=5)
+    extra_patients = ['p6', 'p7', 'p8', 'p9']
+    ages = {patient: 10 + index for index, patient in enumerate(extra_patients)}
+
+    label_file = tmp_path / 'data/labels/aki_labels.csv'
+    with label_file.open('a', encoding='utf8') as stream:
+        stream.writelines(f'{patient},2,{index % 2}\n'
+                          for index, patient in enumerate(extra_patients))
+
+    base = tmp_path / 'results/parameters'
+    with (base / 'operations.csv').open('a', encoding='utf8') as stream:
+        stream.writelines(f'{patient},2,300,360,500\n' for patient in extra_patients)
+    with (base / 'summary.csv').open('a', encoding='utf8') as stream:
+        stream.writelines(f'{patient},1\n' for patient in extra_patients)
+    for patient, age in ages.items():
+        write_rows(base / 'preoperative' / f'{patient}.csv', [{
+            'time_minutes': '', 'parameter_id': 'age', 'value': age,
+            'unit': 'months', 'type': 'numeric', 'source_field': 'epic.age',
+            'value_origin': 'observed', 'operation_id': '',
+        }])
+
+    view = base / 'views/operations/operation_002'
+    for index, (patient, age) in enumerate(ages.items()):
+        for phase, parameter, value, unit, time in (
+            ('preoperative', 'age', age, 'months', ''),
+            ('intraoperative', 'pulse', 30 + index, 'bpm', '310'),
+            ('postoperative', 'kreatinine', 1.2, 'mg/dL', '390'),
+        ):
+            write_rows(view / phase / f'{patient}.csv', [{
+                'time_minutes': time, 'parameter_id': parameter, 'value': value,
+                'unit': unit, 'type': 'numeric',
+                'source_field': f'epic.{parameter}', 'value_origin': 'observed',
+                'operation_id': '' if phase == 'preoperative' else 2,
+            }])
+    with (view / 'operations.csv').open('a', encoding='utf8') as stream:
+        stream.writelines(f'{patient},2,300,360,500\n' for patient in extra_patients)
+    with (view / 'summary.csv').open('a', encoding='utf8') as stream:
+        stream.writelines(f'{patient},1,2,2\n' for patient in extra_patients)
+
+    report = build(config)
+    summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
+
+    # Each operation has five patients, but the groups share only p1; publishing
+    # both group sizes and the nine-person union would reveal an overlap of one.
+    for output in (report, summary):
+        assert output['patients'] is None
+        assert output['unique_patients'] is None
+        assert output['missing_by_feature'] == {feature: None for feature in config.features}
+        assert output['labeled_no_aki'] is None
+        assert output['labeled_aki'] is None
+        assert output['unlabeled_patients'] is None
+        assert all(table['patients'] is None for table in output['operation_tables'].values())
+        assert all(table['labeled_no_aki'] is None
+                   and table['labeled_aki'] is None
+                   and table['unlabeled_patients'] is None
+                   for table in output['operation_tables'].values())
 
 
 def test_each_mode_cutoff_is_relative_to_operation_start(tmp_path):
@@ -192,11 +320,15 @@ def test_each_mode_cutoff_is_relative_to_operation_start(tmp_path):
     assert table[0]['intraoperative/pulse'] == '20'
 
 
-def test_each_mode_unlabeled_rebuild_removes_stale_operation_label_sidecar(tmp_path):
+def test_each_mode_unlabeled_rebuild_removes_sidecar_after_labeled_tables_are_removed(tmp_path):
     config = setup_builder(tmp_path)
     build(config)
     sidecar = config.output_dir / "operation_labels.csv"
     assert sidecar.is_file()
+    for labeled_table in (config.output_dir / 'operations').glob(
+        'operation_*/patients_labeled.csv'
+    ):
+        labeled_table.unlink()
 
     report = build(config, require_labels=False)
 
@@ -204,6 +336,11 @@ def test_each_mode_unlabeled_rebuild_removes_stale_operation_label_sidecar(tmp_p
     assert not sidecar.exists()
     for path in report["input_files"]:
         assert Path(path).name == "patients_unlabeled.csv"
+    summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
+    for output in (report, summary):
+        assert output['patients'] is None
+        assert output['unique_patients'] is None
+        assert output['missing_by_feature'] == {feature: None for feature in config.features}
 
 
 def test_patient_level_mode_writes_operation_outcome_sidecar(tmp_path):
@@ -231,7 +368,10 @@ def test_patient_level_mode_writes_operation_outcome_sidecar(tmp_path):
         ('p1', '1', '2'), ('p1', '2', '0'), ('p2', '1', '1'),
     ]
     assert {row['postoperative_mode'] for row in sidecar} == {'combined'}
-    assert {row['highest_observed_stage'] for row in sidecar} == {'2', '1'}
+    assert [(row['patient_id'], row['operation_id'], row['highest_observed_stage'])
+            for row in sidecar] == [
+        ('p1', '1', '2'), ('p1', '2', '0'), ('p2', '1', '1'),
+    ]
     assert {row['label_source'] for row in sidecar} == {'external'}
 
 
@@ -287,10 +427,76 @@ def test_each_mode_refuses_stale_pooled_patient_matrix(tmp_path):
     assert not list(config.output_dir.glob('operation_*/patients_labeled.csv'))
 
 
+def test_each_mode_refuses_unlabeled_rebuild_with_stale_labeled_tables(tmp_path):
+    config = setup_builder(tmp_path)
+    build(config)
+    stale_tables = sorted(
+        (config.output_dir / 'operations').glob('operation_*/patients_labeled.csv')
+    )
+    sidecar = config.output_dir / 'operation_labels.csv'
+    sidecar_before = sidecar.read_bytes()
+    assert stale_tables
+
+    with pytest.raises(ValueError, match='Stale patient-level'):
+        build(config, require_labels=False)
+
+    assert all(path.is_file() for path in stale_tables)
+    assert sidecar.read_bytes() == sidecar_before
+    assert not list(
+        (config.output_dir / 'operations').glob('operation_*/patients_unlabeled.csv')
+    )
+
+
+def test_pooled_mode_refuses_stale_operation_patient_tables(tmp_path):
+    config = setup_builder(tmp_path)
+    build(config)
+    path = tmp_path / 'config/inputsModel.ini'
+    path.write_text(
+        path.read_text(encoding='utf8').replace(
+            'postoperative_mode = each', 'postoperative_mode = combined'
+        ),
+        encoding='utf8',
+    )
+    config = load_config(path)
+    stale_tables = sorted(
+        (config.output_dir / 'operations').glob('operation_*/patients_labeled.csv')
+    )
+    before = {table: table.read_bytes() for table in stale_tables}
+
+    with pytest.raises(ValueError, match='Stale patient-level'):
+        build(config)
+
+    assert not (config.output_dir / 'patients_labeled.csv').exists()
+    assert {table: table.read_bytes() for table in stale_tables} == before
+
+
+def test_pooled_mode_refuses_unlabeled_rebuild_with_stale_labeled_matrix(tmp_path):
+    setup_builder(tmp_path)
+    path = tmp_path / 'config/inputsModel.ini'
+    path.write_text(
+        path.read_text(encoding='utf8').replace(
+            'postoperative_mode = each', 'postoperative_mode = combined'
+        ),
+        encoding='utf8',
+    )
+    config = load_config(path)
+    build(config)
+    stale = config.output_dir / 'patients_labeled.csv'
+    before = stale.read_bytes()
+
+    with pytest.raises(ValueError, match='Stale patient-level'):
+        build(config, require_labels=False)
+
+    assert stale.read_bytes() == before
+    assert not (config.output_dir / 'patients_unlabeled.csv').exists()
+
+
 def test_aki_creatinine_cannot_be_a_postoperative_predictor_without_cutoff(tmp_path):
     setup_builder(tmp_path)
     path = tmp_path / 'config/inputsModel.ini'
     text = path.read_text(encoding='utf8').replace(
+        '[labels]', '[clinical_aki]\ncreatinine_parameter_id = kreatinine\n[labels]',
+    ).replace(
         'parameter_ids = preoperative/age, intraoperative/pulse',
         'parameter_ids = preoperative/age, intraoperative/pulse, postoperative/kreatinine',
     )

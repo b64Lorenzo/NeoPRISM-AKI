@@ -5,7 +5,14 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from src.models.contracts import TARGETS, is_forbidden_predictor
+from src.models.contracts import (
+    TARGET_DISPLAY_NAMES,
+    TARGETS,
+    artifact_target,
+    is_binary_target,
+    is_forbidden_predictor,
+    target_semantics,
+)
 from src.models.data import (
     Transformer,
     read_matrix,
@@ -22,6 +29,7 @@ from src.models.rosenblatt_perceptron.execution.predict import (
 from src.models.rosenblatt_perceptron.ovr import train_one_vs_rest
 from src.models.rosenblatt_perceptron.plots.charts import save_training_plots
 from src.models.rosenblatt_perceptron.validation.report import save_report
+from src.utils.privacy import suppress_small_count_group
 
 MODEL_TYPES = (
     "rosenblatt_perceptron",
@@ -42,6 +50,7 @@ def _model_constructor(
     hidden_activations,
     init_methods,
 ):
+    """Return model-specific constructor settings and validate MLP options."""
     if kind == "logistic_regression":
         return {"l2": l2, "seed": seed}
     if l2 != 0:
@@ -69,6 +78,7 @@ def _model_constructor(
 
 
 def _save_history(history, output):
+    """Write epoch metrics to CSV and a dual-axis Plotly HTML chart."""
     with (output / "history.csv").open("w", newline="", encoding="utf8") as stream:
         writer = csv.DictWriter(stream, fieldnames=["epoch", "loss", "accuracy"])
         writer.writeheader()
@@ -105,6 +115,7 @@ def _save_history(history, output):
 def _write_predictions(
     path, ids, predictions, probabilities, classes, truth=None, *, probabilistic=True
 ):
+    """Write patient predictions, optional truth, and class scores to CSV."""
     fields = [
         "patient_id",
         *(["true_label"] if truth is not None else []),
@@ -129,6 +140,7 @@ def _write_predictions(
 
 
 def _configured_training(model_type, model_config, profile, overrides):
+    """Resolve defaults, overrides, and optional INI profile settings."""
     values = {
         "epochs": 1000,
         "learning_rate": 0.05,
@@ -181,6 +193,43 @@ def _configured_training(model_type, model_config, profile, overrides):
     return values, asdict(settings.ray)
 
 
+def _save_rosenblatt_report(output, ids, truth, predictions, scores, target):
+    """Keep legacy AKI diagnostics without mislabeling other binary endpoints."""
+    options = {
+        "labels": TARGETS[target],
+        "label_names": TARGET_DISPLAY_NAMES[target],
+    }
+    if target == "aki_label" or not is_binary_target(target):
+        return save_report(
+            output, ids, truth, predictions, scores,
+            score_labels=None if is_binary_target(target) else TARGETS[target],
+            **options,
+        )
+    metrics = save_classification_report(output, truth, predictions, scores=scores, **options)
+    with (output / "predictions.csv").open("w", newline="", encoding="utf8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["patient_id", "true_label", "predicted_label", "decision_score"])
+        writer.writerows(zip(ids, truth, predictions, scores))
+    return metrics
+
+
+def _persist_target_metrics(output, metrics, target):
+    """Write explicit endpoint semantics and generic positive-class metric names."""
+    aliases = {} if target == "aki_label" else {
+        "precision_aki": "precision_positive",
+        "recall_aki_sensitivity": "recall_positive_sensitivity",
+        "f1_aki": "f1_positive",
+        "support_no_aki": "support_negative",
+        "support_aki": "support_positive",
+    }
+    metrics = {aliases.get(key, key): value for key, value in metrics.items()}
+    metrics.update(target_column=target, target_semantics=target_semantics(target))
+    (output / "validation/metrics.json").write_text(
+        json.dumps(metrics, indent=2, allow_nan=False), encoding="utf8"
+    )
+    return metrics
+
+
 def fit(
     matrix,
     output_dir,
@@ -205,6 +254,7 @@ def fit(
     clamped=False,
     evidence_filter="all",
 ):
+    """Train a classifier, evaluate its holdout, and save model artifacts."""
     if model_type not in MODEL_TYPES:
         raise ValueError("Unknown model type")
     binary_rosenblatt = model_type == "rosenblatt_perceptron"
@@ -255,7 +305,7 @@ def fit(
     y = [int(row[target_column]) for row in training]
     truth = [int(row[target_column]) for row in validation]
     probabilities = None
-    if binary_rosenblatt and target_column == "aki_label":
+    if binary_rosenblatt and is_binary_target(target_column):
         model, stats = train_rosenblatt(
             x,
             y,
@@ -267,7 +317,7 @@ def fit(
         artifact = {
             "schema_version": 1,
             "model_type": "binary_rosenblatt_perceptron",
-            "labels": {"-1": "No AKI", "1": "AKI"},
+            "labels": target_semantics(target_column)["labels"],
             "weights": model.weights,
             "bias": model.bias,
             "threshold": model.threshold,
@@ -359,45 +409,68 @@ def fit(
             model.predict_proba(xv) if probabilistic else model.decision_function(xv)
         )
         predictions = model.predict(xv)
+    split_count_fields = (
+        "training_patients",
+        "validation_patients",
+        "excluded_evidence",
+        "excluded_unlabeled",
+    )
+    raw_split_counts = {
+        "training_patients": len(training),
+        "validation_patients": len(validation),
+        "excluded_evidence": excluded_evidence,
+        "excluded_unlabeled": excluded_unlabeled,
+    }
+    public_split_counts = dict(
+        zip(
+            split_count_fields,
+            suppress_small_count_group(tuple(raw_split_counts.values())),
+        )
+    )
     stats.update(
         {
             "train_fraction": train_fraction,
             "seed": seed,
-            "training_patients": len(training),
-            "validation_patients": len(validation),
-            "excluded_evidence": excluded_evidence,
-            "excluded_unlabeled": excluded_unlabeled,
+            **public_split_counts,
             "evidence_filter": evidence_filter,
         }
     )
-    artifact.update({"transformer": transformer.to_dict(), "training": stats})
+    if public_split_counts["training_patients"] is None:
+        stats["count_suppression_reason"] = "small_or_complementary_split_cell"
+    artifact.update(
+        target_column=target_column,
+        target_semantics=target_semantics(target_column),
+        transformer=transformer.to_dict(),
+        training=stats,
+    )
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     (output / "cohort_summary.json").write_text(
         json.dumps(cohort_summary, indent=2, allow_nan=False), encoding="utf8"
     )
+    for name in (
+        "roc_curve.png",
+        "precision_recall_curve.png",
+        "classification_metrics.png",
+    ):
+        (output / "validation/plots" / name).unlink(missing_ok=True)
     ids = [row["patient_id"] for row in validation]
     if binary_rosenblatt:
-        if target_column == "aki_label":
+        if is_binary_target(target_column):
             save_training_plots(history, output / "plots/convergence")
-            label_names = ["No AKI", "AKI"]
         else:
             for label, class_history in zip(TARGETS[target_column], history):
                 save_training_plots(
                     class_history, output / f"plots/convergence/stage_{label}"
                 )
-            label_names = [f"Stage {stage}" for stage in TARGETS[target_column]]
-        metrics = save_report(
+
+        metrics = _save_rosenblatt_report(
             output / "validation",
             ids,
             truth,
             predictions,
             scores,
-            labels=TARGETS[target_column],
-            label_names=label_names,
-            score_labels=(
-                TARGETS[target_column] if target_column == "aki_stage" else None
-            ),
+            target_column,
         )
     else:
         assert probabilities is not None
@@ -410,7 +483,7 @@ def fit(
                 else probabilities[:, classes.index(1)]
                 - probabilities[:, classes.index(-1)]
             ).tolist()
-            if target_column == "aki_label"
+            if is_binary_target(target_column)
             else probabilities
         )
         metrics = save_classification_report(
@@ -421,11 +494,7 @@ def fit(
             scores=scores,
             score_kind="probability" if probabilistic else "decision_score",
             score_labels=classes if target_column == "aki_stage" else None,
-            label_names=(
-                ["No AKI", "AKI"]
-                if target_column == "aki_label"
-                else [f"Stage {stage}" for stage in TARGETS["aki_stage"]]
-            ),
+            label_names=TARGET_DISPLAY_NAMES[target_column],
         )
         _write_predictions(
             output / "validation/predictions.csv",
@@ -436,6 +505,7 @@ def fit(
             truth,
             probabilistic=probabilistic,
         )
+    metrics = _persist_target_metrics(output, metrics, target_column)
     (output / "model.json").write_text(
         json.dumps(artifact, indent=2, allow_nan=False), encoding="utf8"
     )
@@ -444,8 +514,8 @@ def fit(
             {
                 "training_patient_ids": [row["patient_id"] for row in training],
                 "validation_patient_ids": ids,
-                "excluded_evidence": excluded_evidence,
-                "excluded_unlabeled": excluded_unlabeled,
+                "excluded_evidence": public_split_counts["excluded_evidence"],
+                "excluded_unlabeled": public_split_counts["excluded_unlabeled"],
                 "evidence_filter": evidence_filter,
             },
             indent=2,
@@ -460,6 +530,7 @@ def fit(
 
 
 def load_artifact(path):
+    """Load and validate a saved classifier, transformer, and target."""
     payload = json.loads(Path(path).read_text(encoding="utf8"))
     if not isinstance(payload, dict) or payload.get("schema_version") != 1:
         raise ValueError("Unsupported model artifact schema")
@@ -467,9 +538,7 @@ def load_artifact(path):
     if kind not in MODEL_TYPES or kind == "rosenblatt_perceptron":
         raise ValueError("Unsupported model type")
     try:
-        target = payload["target_column"]
-        if target not in TARGETS:
-            raise ValueError("Unsupported model target")
+        target = artifact_target(payload)
         transformer = Transformer.from_dict(payload["transformer"])
         if any(is_forbidden_predictor(key) for key in transformer.features):
             raise ValueError("Artifact contains outcome predictors")
@@ -487,6 +556,7 @@ def load_artifact(path):
 
 
 def predict_csv(artifact, input_csv, output_csv, *, expected_type=None):
+    """Apply a saved model to CSV rows and write patient-level predictions."""
     payload = json.loads(Path(artifact).read_text(encoding="utf8"))
     kind = payload.get("model_type") if isinstance(payload, dict) else None
     canonical = (

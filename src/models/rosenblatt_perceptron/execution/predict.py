@@ -1,8 +1,10 @@
+"""Load frozen Rosenblatt artifacts and write predictions for novel patient rows."""
+
 import csv
 import json
 from pathlib import Path
 
-from src.models.contracts import is_forbidden_predictor
+from src.models.contracts import artifact_target, is_forbidden_predictor
 from src.models.rosenblatt_perceptron.core import Perceptron
 from src.models.rosenblatt_perceptron.ovr import RosenblattOneVsRest
 from src.models.rosenblatt_perceptron.transform import Transformer
@@ -11,21 +13,23 @@ from src.models.rosenblatt_perceptron.transform import Transformer
 def load_artifact(
     path: str | Path,
 ) -> tuple[Perceptron | RosenblattOneVsRest, Transformer]:
+    """Validate a JSON model artifact's type, transformer and dimensions; return its perceptron and fitted transformer."""
     data=json.loads(Path(path).read_text(encoding='utf8'))
-    if data.get('schema_version')!=1:
+    if not isinstance(data, dict) or data.get('schema_version')!=1:
         raise ValueError('Unsupported model artifact')
+    model_type=data.get('model_type')
+    target=artifact_target(data, legacy_binary=model_type=='binary_rosenblatt_perceptron')
     transform=Transformer.from_dict(data['transformer'])
     if any(is_forbidden_predictor(feature) for feature in transform.features):
         raise ValueError('Artifact contains outcome or metadata predictors')
     expected=len(transform.transform_one({}))
-    model_type=data.get('model_type')
     if model_type=='binary_rosenblatt_perceptron':
         weights=data['weights'];bias=data['bias']
         if not isinstance(weights,list) or len(weights)!=expected:
             raise ValueError('Model weights/transform dimension mismatch')
         model=Perceptron([float(w) for w in weights],float(bias),float(data['threshold']))
     elif model_type=='multiclass_rosenblatt_perceptron':
-        if data.get('target_column')!='aki_stage':
+        if target!='aki_stage':
             raise ValueError('Multiclass Rosenblatt artifact requires aki_stage')
         model=RosenblattOneVsRest.from_dict(data)
         if model.classes != (0, 1, 2, 3) or any(
@@ -37,6 +41,7 @@ def load_artifact(
     return model,transform
 
 def predict_csv(artifact,input_csv,output_csv):
+    """Transform unique patient rows, write labels and raw scores, and return row count."""
     model,transform=load_artifact(artifact)
     with Path(input_csv).open(newline='',encoding='utf-8-sig') as f:
         reader=csv.DictReader(f)
