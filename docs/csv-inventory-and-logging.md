@@ -4,23 +4,27 @@ Local inspection, not adjudication: filenames and headers do not verify patient/
 
 ## Filename identity
 
-`ref` is the **only supported** grouping policy in the current candidate. CLI, INI and XML reject the removed `conservative` and `numbered` modes; migrate filenames to the declared grammar only after identity review:
+`ref` is the **only supported** grouping policy in the current candidate. CLI, INI and XML reject the removed `conservative` and `numbered` modes. The current grammar is:
 
 ```text
-ref_<patient-id>[_partN|_part_N].csv
+ref_<patient-id>.csv
+ref_<patient-id>_<part>.csv
+ref_<patient-id>_part<part>.csv
+ref_<patient-id>_part_<part>.csv
 ```
 
 | Rule | Examples / meaning |
 |---|---|
-| Case-sensitive `ref_`; case-insensitive extension | `ref_13.CSV` accepted |
-| ID: ASCII letters, digits, hyphens and internal underscores | `ref_0013`, `ref_13` and `ref_13_1` stay distinct |
-| Base is part 0; shards require `_partN` or `_part_N` with a positive unpadded ASCII number | `ref_13.csv`, `ref_13_part1.csv`, `ref_13_part_2.csv` |
-| Numeric order; no sibling/base requirement or 99-part limit | Singleton `ref_13_part_10.csv` remains family `ref_13` |
-| Families isolated by containing directory | Same spelling in different directories is not merged |
+| Case-sensitive `ref_`; case-insensitive `.csv` extension | `ref_13.CSV` accepted |
+| IDs use ASCII letters, digits, hyphens and internal underscores; spelling is preserved | `ref_0013.csv` and `ref_13.csv` remain distinct |
+| Base file is part 0. A final `_<part>`, `_part<part>` or `_part_<part>` marks an additional part; numbers are positive, unpadded ASCII integers | `ref_13.csv`, `ref_13_1.csv`, `ref_13_part2.csv`, `ref_13_part_3.csv` |
+| The final numeric suffix is always a part; preceding components are the ID. No sibling/base requirement or 99-part limit | `ref_13_10.csv` is part 10 of `ref_13`, even when it is the only file |
+| Numeric and explicit spellings of the same family/part collide | `ref_13_1.csv` plus `ref_13_part1.csv` is rejected as a duplicate part |
+| Families are isolated by containing directory | Same spelling in different directories is not merged |
 
-`ref_13_1.csv` is the distinct patient ID `ref_13_1`, not a shard of `ref_13`. `ref_13_part0.csv`, `ref_13_part01.csv`, `ref_13_part_0.csv`, `ref_13_part_01.csv`, `ref 13.csv`, `Ref_13.csv` and `ref.csv` are invalid. The suffix `_partN` / `_part_N` is reserved for shards, so a patient ID ending in that pattern cannot be represented unambiguously by this grammar. The prefix is case-sensitive; `.csv` extension matching is case-insensitive. Patient ID spelling (including case and leading zeros) is preserved. File-part order is not clinical chronology. Families are grouped within their containing directory; extraction rejects a duplicate resulting patient ID across directories.
+Parsing is deterministic and does not inspect sibling files: `ref_13_1.csv` is family `ref_13`, part 1; `ref_13_1_2.csv` is family `ref_13_1`, part 2. A patient ID whose literal final component is numeric (for example `13_1`) cannot be represented as an ID under this grammar; it needs a separate approved naming/mapping convention. Do not infer identity or rename source data to force a match. `ref_13_0.csv`, `ref_13_01.csv`, `ref_13_part0.csv`, `ref_13_part01.csv`, `ref_13_part_0.csv`, `ref_13_part_01.csv`, `ref 13.csv`, `Ref_13.csv` and `ref.csv` are invalid. File-part order is not clinical chronology. Families are grouped within their containing directory; extraction rejects a duplicate resulting patient ID across directories.
 
-**Migration:** use only `ref_<patient-id>[_partN|_part_N].csv`; bare numeric suffixes remain part of the patient ID. Singleton shards need no base or sibling. Do not rename raw files to force acceptance; reconcile identity first and use approved copies. Regenerate reports/extractions in fresh destinations. Family counts are not verified patient denominators.
+**Migration in v0.9.0:** a final numeric suffix now denotes a file part. For example, `ref_13_1.csv` previously parsed as patient ID `13_1`; it now belongs to patient `13`, part 1. Review existing clinical mappings and prior reports before reuse, and adopt a separate approved convention for IDs ending in numeric components. After identity reconciliation, regenerate reports/extractions in fresh destinations from approved inputs. Family counts are not verified patient denominators.
 
 ## Header versus value scans
 

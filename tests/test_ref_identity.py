@@ -26,11 +26,12 @@ def test_legacy_grouping_modes_are_rejected(grouping, tmp_path):
     ('ref_13_part_100.CSV', 'ref_13', '100'),
     ('ref_001_part_2.CSV', 'ref_001', '2'),
     ('ref_A-b_part_3.csv', 'ref_A-b', '3'),
-    ('ref_13_1.csv', 'ref_13_1', '0'),
-    ('ref_13_100.csv', 'ref_13_100', '0'),
+    ('ref_13_1.csv', 'ref_13', '1'),
+    ('ref_13_100.csv', 'ref_13', '100'),
+    ('ref_13_1_2.csv', 'ref_13_1', '2'),
 ])
-def test_ref_identity_preserves_id_and_parses_only_explicit_part(name, family, part):
-    """Patient spelling and explicit file-part identity do not depend on siblings."""
+def test_ref_identity_preserves_id_and_parses_final_numeric_part(name, family, part):
+    """A final numeric suffix marks a part while preserving the patient prefix."""
     assert parse_ref_filename(name) == (family, part)
     assert patient_family(Path(name), {'ref_13', 'ref_14', 'ref_13_1'}) == (family, part)
 
@@ -55,17 +56,31 @@ def test_single_shard_needs_neither_base_nor_sibling(tmp_path):
     assert patient_family(path) == ('ref_001', '42')
 
 
-def test_bare_numeric_suffix_is_identity_unless_explicit_part_marker(tmp_path):
+def test_numeric_suffix_parts_group_with_base_and_explicit_parts(tmp_path):
     base = tmp_path / 'ref_13.csv'
-    ambiguous = tmp_path / 'ref_13_1.csv'
-    shard = tmp_path / 'ref_13_part1.csv'
+    numeric_part = tmp_path / 'ref_13_1.csv'
+    explicit_part = tmp_path / 'ref_13_part2.csv'
+    other_patient = tmp_path / 'ref_14.csv'
 
-    assert parse_ref_filename(ambiguous) == ('ref_13_1', '0')
-    assert parse_ref_filename(shard) == ('ref_13', '1')
-    assert group_patient_files([base, ambiguous, shard]) == [
-        (base.resolve(), shard.resolve()),
-        (ambiguous.resolve(),),
+    assert parse_ref_filename(numeric_part) == ('ref_13', '1')
+    assert group_patient_files([base, numeric_part, explicit_part, other_patient]) == [
+        (base.resolve(), numeric_part.resolve(), explicit_part.resolve()),
+        (other_patient.resolve(),),
     ]
+
+
+def test_numeric_part_is_deterministic_without_base_or_sibling(tmp_path):
+    numeric_part = tmp_path / 'ref_001_42.csv'
+    assert group_patient_files([numeric_part]) == [(numeric_part,)]
+    assert patient_family(numeric_part) == ('ref_001', '42')
+
+
+def test_numeric_and_explicit_alias_for_same_part_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match='Duplicate ref file part 1'):
+        group_patient_files([
+            tmp_path / 'ref_13_1.csv',
+            tmp_path / 'ref_13_part1.csv',
+        ])
 
 
 def test_same_ref_names_in_different_directories_remain_separate(tmp_path):
@@ -87,6 +102,7 @@ def test_duplicate_numeric_ref_part_is_rejected_across_extension_case(tmp_path):
 @pytest.mark.parametrize('name', [
     'ref.csv', 'ref_13_part0.csv', 'ref_13_part01.csv', 'ref_13_part_0.csv',
     'ref_13_part_01.csv',
+    'ref_13_0.csv', 'ref_13_01.csv',
     'ref__1.csv', 'ref_13__1.csv', 'Ref_13.csv', 'ref 13.csv',
     'ref_13.txt', 'other_13_1.csv', 'ref_١.csv',
 ])

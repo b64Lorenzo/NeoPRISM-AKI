@@ -12,6 +12,9 @@ _PATIENT_ID_PATTERN = r'[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*'
 _REF_PART_PATTERN = re.compile(
     rf'ref_(?P<patient_id>{_PATIENT_ID_PATTERN})_part_?(?P<part>[0-9]+)'
 )
+_REF_NUMERIC_PART_PATTERN = re.compile(
+    rf'ref_(?P<patient_id>{_PATIENT_ID_PATTERN})_(?P<part>[0-9]+)'
+)
 _REF_PATIENT_PATTERN = re.compile(rf'ref_(?P<patient_id>{_PATIENT_ID_PATTERN})')
 
 
@@ -42,17 +45,20 @@ def discover_csv_files(inputs: Iterable[str | Path], output_dir: str | Path) -> 
 
 
 def parse_ref_filename(path: str | Path) -> tuple[str, str]:
-    """Return a ref patient key and an explicitly marked optional file part.
+    """Return a ref patient key and its optional file part.
 
     Patient IDs contain ASCII letters, digits, hyphens or internal underscores;
-    their spelling is preserved. Only ``_partN`` or ``_part_N`` marks a shard.
-    Bare numeric suffixes remain part of the patient ID; no sibling inference is used.
+    their spelling is preserved. ``_partN``, ``_part_N`` and a final ``_N``
+    mark a shard. Numeric suffixes use the preceding components as the patient
+    ID; no sibling inference is used.
     """
     path = Path(path)
     if path.suffix.casefold() != '.csv':
         raise ValueError(f'Invalid patient filename: {path.name}. '
-                         'Expected ref_<patient-id>[_partN|_part_N].csv')
+                         'Expected ref_<patient-id>[_<part>|_partN|_part_N].csv')
     part_match = _REF_PART_PATTERN.fullmatch(path.stem)
+    if part_match is None:
+        part_match = _REF_NUMERIC_PART_PATTERN.fullmatch(path.stem)
     if part_match is not None:
         part = part_match.group('part')
         if not re.fullmatch(r'[1-9][0-9]*', part):
@@ -62,7 +68,7 @@ def parse_ref_filename(path: str | Path) -> tuple[str, str]:
     patient_match = _REF_PATIENT_PATTERN.fullmatch(path.stem)
     if patient_match is None:
         raise ValueError(f'Invalid patient filename: {path.name}. '
-                         'Expected ref_<patient-id>[_partN|_part_N].csv')
+                         'Expected ref_<patient-id>[_<part>|_partN|_part_N].csv')
     return f"ref_{patient_match.group('patient_id')}", '0'
 
 

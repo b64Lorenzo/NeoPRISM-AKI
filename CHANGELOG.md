@@ -3,6 +3,20 @@
 Project releases use `vX.Y.Z` tags. See [the release process](docs/release-process.md).
 
 
+## [0.9.0] — 2026-12-05
+
+### Changed
+
+- Treat a final positive, unpadded `_<number>` as a CSV file-part suffix. `ref_12_1.csv` now belongs to patient `12`, part 1; explicit `_partN` and `_part_N` spellings remain supported. Parsing remains deterministic and does not infer from sibling files.
+
+### Breaking change and migration
+
+- A bare filename whose literal patient ID ends in a numeric component is now interpreted as a part of the preceding ID. Such IDs need a separate approved naming/mapping convention. Review existing clinical mappings and prior outputs before reuse; after identity reconciliation, regenerate reports and extractions in fresh destinations. No patient data or local mappings are included.
+
+### Documentation
+
+- Update filename grammar, migration guidance, CSV-header help and the XML example for numeric part suffixes.
+
 ## [0.8.0] — 2026-12-05
 
 ### Added

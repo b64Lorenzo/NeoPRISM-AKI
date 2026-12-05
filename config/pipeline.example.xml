@@ -7,7 +7,7 @@
        Replace feature_1/feature_2 with exact headers in each model's matrix. -->
   <preprocessing>
     <!-- Omit field entries for header-only inspection. Explicit fields opt into
-         private, unsuppressed value reports. ref groups numbered parts by patient ID. -->
+         private, unsuppressed value reports. ref_12_1.csv is patient 12, part 1. -->
     <csvHeader run="false" outputDir="../results/csv_header" grouping="ref">
       <input>../data/patients/csv_files</input>
       <field>epic.EVENTS.EVENT</field>

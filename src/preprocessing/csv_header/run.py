@@ -69,7 +69,7 @@ def register_parser(
         "--grouping",
         choices=GROUPING_POLICIES,
         default=DEFAULT_GROUPING,
-        help="Patient convention: ref_<patient-id>[_partN|_part_N].csv; bare numeric suffixes are patient IDs; ref is the only supported policy.",
+        help="Patient convention: ref_<patient-id>[_<N>|_partN|_part_N].csv; a final _N marks a part (e.g. ref_12_1 = patient 12, part 1); ref is the only supported policy.",
     )
     parser.add_argument(
         "--event-reports",
