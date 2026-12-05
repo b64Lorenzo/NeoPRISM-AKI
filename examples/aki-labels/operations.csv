@@ -1,0 +1,6 @@
+patient_id,operation_id,operation_start_minutes,operation_end_minutes,postoperative_end_minutes
+synthetic_001,1,600,660,660
+synthetic_002,1,600,660,660
+synthetic_003,1,600,660,660
+synthetic_004,1,600,660,660
+synthetic_005,1,600,660,660

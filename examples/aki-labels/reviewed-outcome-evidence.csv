@@ -1,0 +1,6 @@
+patient_id,operation_id,termination,renal_followup_end_minutes,renal_negative_adequate,renal_maximum_ascertained,verified_death_minutes,survival_verified_through_minutes,provenance
+synthetic_001,1,live,,,,700,,synthetic example only; verified death at minute 700
+synthetic_002,1,live,,,,,2100,synthetic example only; survival verified through minute 2100
+synthetic_003,1,live,,,,2200,2100,synthetic example only; death at 2200 after verified survival through 2100
+synthetic_004,1,live,,,,,2099,synthetic example only; survival verified only through minute 2099
+synthetic_005,1,live,,,,2100,,synthetic example only; verified death exactly at minute 2100

@@ -77,8 +77,11 @@ def read_matrix(path, *, target_column="aki_label", features=None, require_targe
             raise ValueError(
                 "Patient IDs and postoperative/outcome columns cannot be predictors"
             )
-        if not set(selected).issubset(fields):
-            raise ValueError("Feature columns are missing from the matrix")
+        missing = [key for key in selected if key not in fields]
+        if missing:
+            raise ValueError(
+                "Feature columns are missing from the matrix: " + ", ".join(missing)
+            )
         rows = list(reader)
     if any(None in row or any(value is None for value in row.values()) for row in rows):
         raise ValueError("Malformed matrix row width")

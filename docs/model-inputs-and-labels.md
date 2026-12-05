@@ -14,21 +14,55 @@ flowchart LR
 
 ## Configure and build
 
-Copy [the example INI](../config/inputsModel.example.ini), preserve local files, and set:
+The input builder's runtime configuration defaults to `config/inputsModel.ini` (`inputs-model --config`). Copy [the checked-in template](../config/inputsModel.example.ini) to that path or pass another input-builder INI explicitly. Preserve any existing local INI rather than overwriting it.
 
-| Section | Required decisions |
+| Purpose | INI file and settings |
 |---|---|
-| `[paths]` | `input_directory`, `parameter_config`, `labels_csv` when used, `output_directory` |
-| `[features]` | Exact catalog `phase/parameter_id` names, `aggregation`, optional `cutoff_minutes` |
-| `[labels]` | `source`, `kind`, `column`, `postoperative_mode` |
-| `[clinical_aki]` | Explicit creatinine mappings, units, renal window, threshold profile and baseline when a creatinine-based source is enabled; [protocol](aki-labeling-protocol.md) |
-| `[outcomes]` | Optional `mortality_window_hours` (no default) and operation-keyed `evidence_csv` for reviewed follow-up/death evidence |
+| Extracted phase/operation layout | `config/parameters.ini`, `[settings]`; template: `config/parameters.example.ini`. `inputsModel.ini` points to it with `[paths] parameter_config`. |
+| Matrix paths, feature columns, AKI-label source, creatinine assumptions, and mortality horizon/evidence | Input-builder INI: default `config/inputsModel.ini`; templates: `config/inputsModel.example.ini`, `config/inputsModel.external.example.ini`, `config/inputsModel.each.example.ini`, and `config/inputsModel.consensus.example.ini`. These settings live in `[paths]`, `[features]`, `[labels]`, `[clinical_aki]`, and `[outcomes]`. |
+| Classifier architecture, training parameters, and Ray resources | The model INI named by the training command's `--config`; example: `config/models.example.ini`. This file does not configure matrix features, labels, or outcomes. Exact predictors and target are selected with CLI options such as `--features` and `--target-column`. |
 
-Input-builder relative paths resolve from the INI's **parent's parent**, not XML or arbitrary cwd. Review paths when relocating an INI.
+For `postoperative_mode = each`, configure the extraction side in `config/parameters.ini` (`[settings] operation_mode = independent` and `postoperative_mode = each`) and the label side in the input-builder INI (`[labels] postoperative_mode = each`). They control different stages and must agree. Merge these keys into the existing sections in the named files; do not duplicate a section:
+
+```ini
+; File: config/parameters.ini
+[settings]
+operation_mode = independent
+postoperative_mode = each
+```
+
+```ini
+; File: config/inputsModel.ini
+[labels]
+postoperative_mode = each
+```
+
+Example excerpt for **`config/inputsModel.ini`** (merge into the template; keep the other required path settings):
+
+```ini
+[paths]
+labels_csv = examples/aki-labels/external-binary-labels.csv
+
+[features]
+parameter_ids = preoperative/age, preoperative/bmi
+aggregation = patient_mean
+
+[labels]
+source = external
+kind = binary
+column = aki_label
+postoperative_mode = last
+
+[outcomes]
+mortality_window_hours = 24
+evidence_csv = examples/aki-labels/reviewed-outcome-evidence.csv
+```
+
+The label and evidence paths above refer to fabricated examples only; use reviewed project evidence for real work. Relative input-builder paths resolve from the INI's **parent's parent**, not XML or arbitrary cwd. Review paths when relocating an INI.
 
 ```bash
-uv run python -m src.cli inputs-model --config path/to/inputsModel.ini
-uv run python -m src.cli inputs-model --config path/to/inputsModel.ini --unlabeled
+uv run python -m src.cli inputs-model --config config/inputsModel.ini
+uv run python -m src.cli inputs-model --config config/inputsModel.ini --unlabeled
 ```
 
 Numeric aggregation: `patient_mean|patient_median|patient_min|patient_max|patient_first|patient_last`. Categorical values use first nonempty, or last nonempty for `patient_last`. Empty feature cells remain empty; the builder never silently imputes.
@@ -66,6 +100,24 @@ Labeled matrices include recorded `B_i`/`D_i`/`G_i`, signed `aki_label`/`mortali
 | `consensus` | Keeps matching external/creatinine binary bits; discordant or missing values stay unknown. This is a software selection rule, not independent clinical review |
 
 `each` requires independent extraction views and operation-keyed external/override/consensus AKI labels. Operation IDs must match `operations.csv`; patient-only labels are never copied to episodes. `D_i` comes from reviewed vital-status evidence plus explicit `mortality_window_hours` (no default), not from the external AKI CSV. `G_i` follows both bits: `0` if either is `1`, `1` only if both are `0`, otherwise unknown.
+
+## Feature-column troubleshooting
+
+`ValueError: Feature columns are missing from the matrix` means an explicitly selected feature name is not an exact column in the matrix header. The model reader now reports the missing name(s). This is a matrix/configuration mismatch, not an AKI-label or mortality-outcome error. Common checks are spelling/case, the `phase/parameter_id` prefix, whether the matrix was built from the intended `[features] parameter_ids` in the input-builder INI, and whether the selected column exists in that particular matrix.
+
+Inspect only the header (no patient rows) and compare it with the requested model features:
+
+```bash
+uv run python -c "import csv,sys; print(next(csv.reader(open(sys.argv[1], newline='', encoding='utf-8-sig'))))" results/inputsModel/patients_labeled.csv
+```
+
+For example, if the header contains `preoperative/age` and `preoperative/bmi`, select those exact names. `[features] parameter_ids` in `config/inputsModel.ini` is comma-separated; model `--features` values are separate CLI arguments and do **not** go in `config/models.example.ini`:
+
+```bash
+uv run python -m src.cli mlp-train --config config/models.example.ini --input results/inputsModel/patients_labeled.csv --features preoperative/age preoperative/bmi
+```
+
+If a desired feature is absent, use the matching extraction/configuration and rebuild the matrix rather than adding a placeholder column. Identifying the specific mismatch requires the matrix header and selected feature list. See the [synthetic AKI examples](../examples/aki-labels/README.md) for label and mortality-window examples.
 
 ## Reviewed modality filter
 

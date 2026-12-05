@@ -1,0 +1,6 @@
+patient_id,aki_label,aki_evidence
+synthetic_001,+1,both
+synthetic_002,-1,scr
+synthetic_003,,unknown
+synthetic_004,,unknown
+synthetic_005,,unknown

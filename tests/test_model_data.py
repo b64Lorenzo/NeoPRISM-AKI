@@ -77,6 +77,19 @@ def test_feature_selection_rejects_leakage_or_unknown_columns(tmp_path, features
         read_matrix(path, features=features)
 
 
+def test_missing_feature_error_names_the_unavailable_columns(tmp_path):
+    from src.models.data import read_matrix
+
+    path = tmp_path / "matrix.csv"
+    write_matrix(path)
+
+    with pytest.raises(
+        ValueError,
+        match=r"Feature columns are missing from the matrix: absent_feature",
+    ):
+        read_matrix(path, features=["preoperative/x", "absent_feature"])
+
+
 def test_missing_targets_stay_unknown_and_invalid_targets_fail(tmp_path):
     from src.models.data import read_matrix, split_rows
 

@@ -45,13 +45,43 @@ The configured intraoperative-baseline option defaults to false. When enabled, e
 
 For automatic `aki_stage = 0`, at least one eligible postoperative sample and a valid selected reference are required; no trigger may be crossed, and adequate negative evidence, maximum ascertainment and reliable follow-up through the effective endpoint must be recorded. A qualifying `0.3 mg/dL` rise or absolute stage-3 threshold can establish `B_i = 1` without a ratio baseline. An observed positive trigger can establish `B_i = 1` while `aki_stage` remains unknown. Stage `3` establishes the maximum ordinal stage.
 
-Creatinine-based derivation requires explicit `creatinine_parameter_id`, `creatinine_unit`, `window_hours`, `threshold_profile`, and `baseline_strategy`; there are no defaults for these clinical assumptions. Supported input units are `umol/L` (converted by 88.4) and `mg/dL`. The implementation checks units only for positive, finite numeric creatinine observations used in derivation, not for every extracted row. Baselines are `preoperative_last`, `preoperative_min`, or `previous_lowest`; the latter can use earlier postoperative values. The code does not verify that source mappings, timing or clinical choices are appropriate.
+Creatinine-based derivation requires explicit `creatinine_parameter_id`, `creatinine_unit`, `window_hours`, `threshold_profile`, and `baseline_strategy`; there are no defaults for these clinical assumptions. Put `[labels] source` and these `[clinical_aki]` settings in the input-builder INI (`config/inputsModel.ini` by default; template: `config/inputsModel.example.ini`), not in `config/parameters.ini` or `config/models.example.ini`. For example:
+
+```ini
+; File: config/inputsModel.ini (creatinine-derived label excerpt)
+[labels]
+source = creatinine
+kind = binary
+column = aki_label
+
+[clinical_aki]
+creatinine_parameter_id = kreatinine
+creatinine_unit = umol/L
+baseline_strategy = preoperative_last
+window_hours = 72
+threshold_profile = neonatal_2017
+include_intraoperative_baseline = false
+```
+
+Supported input units are `umol/L` (converted by 88.4) and `mg/dL`. The implementation checks units only for positive, finite numeric creatinine observations used in derivation, not for every extracted row. Baselines are `preoperative_last`, `preoperative_min`, or `previous_lowest`; the latter can use earlier postoperative values. The code does not verify that source mappings, timing or clinical choices are appropriate.
 
 A configurable 72-hour renal window is project behavior, **not validated by the cited NIDDK workshop report**. Review all mappings, criteria, coverage and follow-up with qualified clinicians; synthetic tests establish software behavior only.
 
 ## Mortality evidence
 
-`[outcomes] mortality_window_hours` has **no default**. It must be finite and positive to derive `D_i`; without it, `D_i` remains unknown, even when evidence is present. Mortality and renal horizons are independent: the renal transition does not shorten the mortality window. `G_i` follows the rules above.
+`[outcomes] mortality_window_hours` has **no default**. Set it in the input-builder INI: the CLI default is `config/inputsModel.ini`, with `config/inputsModel.example.ini` as the checked-in template. Do not put it in `config/parameters.ini` (extraction settings) or `config/models.example.ini` (classifier settings). It must be finite and positive to derive `D_i`; without it, `D_i` remains unknown, even when evidence is present. Mortality and renal horizons are independent: the renal transition does not shorten the mortality window. `G_i` follows the rules above.
+
+Example excerpt for **`config/inputsModel.ini`**:
+
+```ini
+[outcomes]
+; Hours after the indexed operation ends; no implicit default.
+mortality_window_hours = 24
+; Reviewed evidence keyed by patient_id and operation_id.
+evidence_csv = examples/aki-labels/reviewed-outcome-evidence.csv
+```
+
+The evidence path above is synthetic. For a real analysis, use a reviewed evidence file matching the operation metadata being assessed; a configured horizon alone does not establish vital status.
 
 An optional `[outcomes] evidence_csv` contains reviewed, operation-keyed evidence on the shared extraction clock (minutes):
 
@@ -67,6 +97,8 @@ An optional `[outcomes] evidence_csv` contains reviewed, operation-keyed evidenc
 | `provenance` | Required review/source note for each row |
 
 The CSV requires this exact unique schema. Non-finite times, contradictory claims, duplicate/unknown episode keys and missing provenance fail validation. A configured but missing file fails; an absent episode row means unknown, never negative. Evidence flags must be literal `true`, `false`, or blank.
+
+See the [synthetic AKI-label examples](../examples/aki-labels/README.md) for binary versus ordinal label files and a worked 24-hour mortality timeline, including the inclusive deadline and insufficient-follow-up cases. The example IDs/times are fabricated and do not establish clinical validity.
 
 ## Sources and repeated operations
 

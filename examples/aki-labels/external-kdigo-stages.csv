@@ -1,0 +1,6 @@
+patient_id,aki_stage,aki_evidence
+synthetic_001,2,both
+synthetic_002,0,scr
+synthetic_003,3,urine_output
+synthetic_004,,unknown
+synthetic_005,,unknown
