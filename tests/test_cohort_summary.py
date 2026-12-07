@@ -30,29 +30,30 @@ def test_cohort_summary_is_aggregate_and_grouped_by_both_targets():
     summary = summarize_cohort(rows, ["age", "sex", "medical_record_number"])
     serialized = json.dumps(summary)
 
-    assert summary["aki_label"]["known_label_patients"] is None
-    assert summary["aki_label"]["unknown_label_patients"] is None
+    assert summary["aki_label"]["known_label_patients"] == 10
+    assert summary["aki_label"]["unknown_label_patients"] == 1
     no_aki = summary["aki_label"]["groups"][0]
-    assert (no_aki["label"], no_aki["name"], no_aki["patients"]) == (-1, "No AKI", None)
+    assert (no_aki["label"], no_aki["name"], no_aki["patients"]) == (-1, "No AKI", 5)
+    assert no_aki["features"]["age"]["observed_count"] == 5
+    assert no_aki["features"]["age"]["missing_count"] == 0
     assert no_aki["features"]["age"]["mean"] == 22
     assert no_aki["features"]["age"]["median"] == 22
     assert no_aki["features"]["age"]["iqr"] == 2
     assert no_aki["features"]["age"]["sd"] is not None
     assert no_aki["features"]["sex"]["categories"] == [
-        {"category": "F", "count": None, "percent": None}
+        {"category": "F", "count": 5, "percent": 100.0}
     ]
     assert "medical_record_number" not in no_aki["features"]
-    assert summary["aki_stage"]["known_label_patients"] is None
+    assert summary["aki_stage"]["known_label_patients"] == 10
     assert [group["label"] for group in summary["aki_stage"]["groups"]] == [0, 2]
     assert "private_patient_" not in serialized
     assert "MRN-" not in serialized
     assert "patient_id" not in serialized
-    assert summary["privacy"]["aggregate_only"] is True
-    assert summary["privacy"]["exact_counts_included"] is False
-    assert summary["schema_version"] == 2
+    assert "privacy" not in summary
+    assert summary["schema_version"] == 3
 
 
-def test_cohort_summary_suppresses_exact_outcome_and_missingness_counts():
+def test_cohort_summary_reports_exact_outcome_and_missingness_counts():
     from src.models.evaluation.cohort_summary import summarize_cohort
 
     rows = [
@@ -69,24 +70,28 @@ def test_cohort_summary_suppresses_exact_outcome_and_missingness_counts():
 
     summary = summarize_cohort(rows, ["measure", "category"])
 
-    for target_summary in summary["aki_label"], summary["mortality_label"], summary["favourable_label"], summary["aki_stage"]:
-        assert target_summary["known_label_patients"] is None
-        assert target_summary["unknown_label_patients"] is None
-        assert all(group["patients"] is None for group in target_summary["groups"])
-    assert all(group["label"] != 1 for group in summary["mortality_label"]["groups"])
+    for target_summary in (
+        summary["aki_label"], summary["mortality_label"],
+        summary["favourable_label"], summary["aki_stage"],
+    ):
+        assert target_summary["known_label_patients"] == 10
+        assert target_summary["unknown_label_patients"] == 0
+        assert all(group["patients"] > 0 for group in target_summary["groups"])
+    mortality = {group["label"]: group["patients"] for group in summary["mortality_label"]["groups"]}
+    assert mortality == {-1: 9, 1: 1}
 
     no_aki = next(group for group in summary["aki_label"]["groups"] if group["label"] == -1)
     measure = no_aki["features"]["measure"]
-    assert measure["observed_count"] is None
-    assert measure["missing_count"] is None
-    assert measure["missing_percent"] is None
-    assert measure["statistics_suppressed"] is True
+    assert measure["observed_count"] == 4
+    assert measure["missing_count"] == 1
+    assert measure["missing_percent"] == 20.0
+    assert measure["mean"] == 2.5
     category = no_aki["features"]["category"]
-    assert category["categories"] == []
-    assert category["categories_suppressed"] is True
-    assert category["observed_count"] is None
-    assert category["missing_count"] is None
-    assert category["missing_percent"] is None
+    assert len(category["categories"]) == 5
+    assert category["categories"][0] == {"category": "bucket-0", "count": 1, "percent": 20.0}
+    assert category["observed_count"] == 5
+    assert category["missing_count"] == 0
+    assert category["missing_percent"] == 0.0
 
 
 def test_cohort_summary_preserves_zero_stage_and_treats_none_or_absent_targets_as_unknown():
@@ -97,15 +102,16 @@ def test_cohort_summary_preserves_zero_stage_and_treats_none_or_absent_targets_a
 
     summary = summarize_cohort(rows, ["x"])
 
-    assert summary["aki_stage"]["known_label_patients"] is None
-    assert summary["aki_stage"]["unknown_label_patients"] is None
+    assert summary["aki_stage"]["known_label_patients"] == 5
+    assert summary["aki_stage"]["unknown_label_patients"] == 2
     assert summary["aki_stage"]["groups"][0]["label"] == 0
-    assert summary["aki_label"]["known_label_patients"] is None
-    assert summary["aki_label"]["unknown_label_patients"] is None
+    assert summary["aki_stage"]["groups"][0]["patients"] == 5
+    assert summary["aki_label"]["known_label_patients"] == 5
+    assert summary["aki_label"]["unknown_label_patients"] == 2
     assert [group["label"] for group in summary["aki_label"]["groups"]] == [-1]
 
 
-def test_cohort_summary_suppresses_small_categorical_cells_and_counts_missingness():
+def test_cohort_summary_reports_small_categorical_cells_and_missingness():
     from src.models.evaluation.cohort_summary import summarize_cohort
 
     rows = [
@@ -122,16 +128,15 @@ def test_cohort_summary_suppresses_small_categorical_cells_and_counts_missingnes
     summary = summarize_cohort(rows, ["measure", "group"])
     no_aki = summary["aki_label"]["groups"][0]
 
-    assert no_aki["features"]["measure"]["missing_count"] is None
-    assert no_aki["features"]["measure"]["observed_count"] is None
-    assert no_aki["features"]["measure"]["missing_percent"] is None
-    assert no_aki["features"]["measure"]["statistics_suppressed"] is True
-    assert no_aki["features"]["measure"]["mean"] is None
-    assert no_aki["features"]["group"]["categories"] == []
-    assert no_aki["features"]["group"]["categories_suppressed"] is True
+    assert no_aki["features"]["measure"]["missing_count"] == 1
+    assert no_aki["features"]["measure"]["observed_count"] == 4
+    assert no_aki["features"]["measure"]["missing_percent"] == 20.0
+    assert no_aki["features"]["measure"]["mean"] == 2.5
+    assert len(no_aki["features"]["group"]["categories"]) == 5
+    assert all(category["count"] == 1 for category in no_aki["features"]["group"]["categories"])
 
 
-def test_cohort_summary_suppresses_numeric_statistics_for_small_subgroups():
+def test_cohort_summary_reports_numeric_statistics_for_small_subgroups():
     from src.models.evaluation.cohort_summary import summarize_cohort
 
     rows = [
@@ -146,18 +151,16 @@ def test_cohort_summary_suppresses_numeric_statistics_for_small_subgroups():
     summary = summarize_cohort(rows, ["measurement"])
     feature = summary["aki_stage"]["groups"][0]["features"]["measurement"]
 
-    assert feature["statistics_suppressed"] is True
-    assert feature["statistics_suppression_reason"] == "small_cell"
-    assert feature["observed_count"] is None
-    assert feature["missing_count"] is None
-    assert feature["missing_percent"] is None
-    assert feature["mean"] is None
-    assert feature["median"] is None
-    assert feature["minimum"] is None
-    assert feature["maximum"] is None
+    assert feature["observed_count"] == 4
+    assert feature["missing_count"] == 1
+    assert feature["missing_percent"] == 20.0
+    assert feature["mean"] == 102.5
+    assert feature["median"] == 102.5
+    assert feature["minimum"] == 101.0
+    assert feature["maximum"] == 104.0
 
 
-def test_cohort_summary_suppresses_high_cardinality_categories():
+def test_cohort_summary_reports_high_cardinality_categories():
     from src.models.evaluation.cohort_summary import summarize_cohort
 
     rows = [
@@ -173,9 +176,10 @@ def test_cohort_summary_suppresses_high_cardinality_categories():
     summary = summarize_cohort(rows, ["code"])
     feature = summary["aki_label"]["groups"][0]["features"]["code"]
 
-    assert feature["categories"] == []
-    assert feature["categories_suppressed"] is True
-    assert feature["category_suppression_reason"] == "too_many_categories"
+    assert len(feature["categories"]) == 21
+    assert all(category["count"] == 5 for category in feature["categories"])
+    assert feature["observed_count"] == 105
+    assert feature["missing_count"] == 0
 
 
 def test_cohort_summary_excludes_camel_case_identifier_aliases():

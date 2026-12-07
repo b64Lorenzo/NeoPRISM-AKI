@@ -172,7 +172,7 @@ def test_operation_keyed_binary_source_modes_keep_binary_and_stage_distinct(tmp_
     write_operations(tmp_path)
     external = tmp_path / 'adjudications.csv'
     write_external(external, ['p1,1,-1', 'p1,2,+1'])
-    monkeypatch.setattr(label_strategy, 'derive_labels', lambda *_: {
+    monkeypatch.setattr(label_strategy, 'derive_labels', lambda *_, **__: {
         'p1': {
             'operations': {
                 1: {'operation_id': 1, 'stage': 0, 'status': 'determined', 'binary_label': -1},
@@ -205,7 +205,7 @@ def test_combined_override_aggregates_binary_coverage_separately_from_stage(
     write_operations(tmp_path)
     external = tmp_path / 'adjudications.csv'
     write_external(external, ['p1,1,+1'])
-    monkeypatch.setattr(label_strategy, 'derive_labels', lambda *_: {
+    monkeypatch.setattr(label_strategy, 'derive_labels', lambda *_, **__: {
         'p1': {
             'operations': {
                 1: {'operation_id': 1, 'stage': None, 'binary_label': None,

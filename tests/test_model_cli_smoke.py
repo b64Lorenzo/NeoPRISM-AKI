@@ -53,8 +53,8 @@ def test_real_cli_training_and_prediction(tmp_path, prefix, target):
     )
     artifact = json.loads((output / "model.json").read_text())
     assert artifact["target_column"] == target
-    assert artifact["training"]["training_patients"] is None
-    assert artifact["training"]["validation_patients"] is None
+    assert artifact["training"]["training_patients"] == 20
+    assert artifact["training"]["validation_patients"] == 4
     novel = tmp_path / "novel.csv"
     novel.write_text("patient_id,preoperative/x\nnew_synthetic,4\n", encoding="utf8")
     destination = output / "novel.csv"

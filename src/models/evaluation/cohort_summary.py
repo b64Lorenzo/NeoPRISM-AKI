@@ -12,10 +12,7 @@ from src.models.contracts import (
     is_forbidden_predictor,
 )
 from src.models.data import UNKNOWN
-from src.utils.privacy import MINIMUM_PUBLIC_COUNT
 
-MIN_CATEGORY_COUNT = MINIMUM_PUBLIC_COUNT
-MAX_CATEGORIES = 20
 SENSITIVE_NAME_TOKENS = {
     "address",
     "birthdate",
@@ -75,30 +72,19 @@ def _quartile(values, fraction):
     return ordered[lower] * (1 - weight) + ordered[upper] * weight
 
 
-def _numeric_summary(values):
-    """Summarize numeric observations while suppressing small-cell statistics."""
+def _numeric_summary(values, total_count):
+    """Summarize numeric observations and report exact missingness counts."""
+    missing_count = total_count - len(values)
     result = {
         "kind": "numeric",
-        "observed_count": None,
-        "missing_count": None,
-        "missing_percent": None,
+        "observed_count": len(values),
+        "missing_count": missing_count,
+        "missing_percent": missing_count * 100 / total_count if total_count else 0.0,
     }
-    statistic_fields = ("mean", "median", "sd", "minimum", "q1", "q3", "iqr", "maximum")
-    if len(values) < MIN_CATEGORY_COUNT:
-        result.update(
-            {
-                "statistics_suppressed": True,
-                "statistics_suppression_reason": "small_cell",
-                **{field: None for field in statistic_fields},
-            }
-        )
-        return result
     q1 = _quartile(values, 0.25)
     q3 = _quartile(values, 0.75)
     result.update(
         {
-            "statistics_suppressed": False,
-            "statistics_suppression_reason": None,
             "mean": mean(values),
             "median": median(values),
             "sd": stdev(values) if len(values) > 1 else None,
@@ -118,36 +104,24 @@ def _feature_summary(rows, feature):
     observed = [value for value in values if not _is_missing(value)]
     numeric_values = [_number(value) for value in observed]
     if observed and all(value is not None for value in numeric_values):
-        return _numeric_summary(numeric_values)
+        return _numeric_summary(numeric_values, len(values))
 
     counts = Counter(str(value).strip() for value in observed)
     categories = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    suppressed = (
-        any(count < MIN_CATEGORY_COUNT for _, count in categories)
-        or len(categories) > MAX_CATEGORIES
-    )
+    missing_count = len(values) - len(observed)
     return {
         "kind": "categorical",
-        "observed_count": None,
-        "missing_count": None,
-        "missing_percent": None,
-        "categories": (
-            [
-                {
-                    "category": category,
-                    "count": None,
-                    "percent": None,
-                }
-                for category, count in categories
-            ]
-            if not suppressed
-            else []
-        ),
-        "categories_suppressed": suppressed,
-        "category_suppression_reason": (
-            "small_cell" if suppressed and len(categories) <= MAX_CATEGORIES else
-            "too_many_categories" if suppressed else None
-        ),
+        "observed_count": len(observed),
+        "missing_count": missing_count,
+        "missing_percent": missing_count * 100 / len(values) if values else 0.0,
+        "categories": [
+            {
+                "category": category,
+                "count": count,
+                "percent": count * 100 / len(observed) if observed else 0.0,
+            }
+            for category, count in categories
+        ],
     }
 
 
@@ -167,13 +141,13 @@ def _target_summary(rows, target, features):
         values_by_label[int(raw)].append(row)
     for label, name in zip(TARGETS[target], TARGET_DISPLAY_NAMES[target]):
         group_rows = values_by_label[label]
-        if len(group_rows) < MIN_CATEGORY_COUNT:
+        if not group_rows:
             continue
         target_groups.append(
             {
                 "label": label,
                 "name": name,
-                "patients": None,
+                "patients": len(group_rows),
                 "features": {
                     feature: _feature_summary(group_rows, feature)
                     for feature in features
@@ -181,9 +155,10 @@ def _target_summary(rows, target, features):
                 },
             }
         )
+    known_count = sum(len(group_rows) for group_rows in values_by_label.values())
     return {
-        "known_label_patients": None,
-        "unknown_label_patients": None,
+        "known_label_patients": known_count,
+        "unknown_label_patients": len(rows) - known_count,
         "groups": target_groups,
     }
 
@@ -192,11 +167,9 @@ def summarize_cohort(rows, features):
     """Summarize matrix rows without emitting patient-level records or IDs.
 
     Summaries cover all rows supplied from the original matrix, before any
-    optional evidence-cohort filter or model split is applied. Categorical
-    Target groups below five observations and categorical cells below five are
-    omitted. Exact target totals, group sizes, and feature counts/percentages are
-    withheld to prevent complementary-count recovery. Identifier-like features
-    are omitted entirely; high-cardinality fields are suppressed.
+    optional evidence-cohort filter or model split is applied. Exact aggregate
+    counts and statistics are reported; patient-level records and identifier-like
+    features are never emitted.
     """
     rows = list(rows)
     features = list(features)
@@ -205,15 +178,7 @@ def summarize_cohort(rows, features):
     if any(is_forbidden_predictor(feature) for feature in features):
         raise ValueError("Outcome and postoperative columns cannot be predictors")
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "scope": "all_matrix_rows_before_evidence_filter_and_model_split",
-        "privacy": {
-            "aggregate_only": True,
-            "identifiers_included": False,
-            "identifier_like_features_excluded": True,
-            "exact_counts_included": False,
-            "minimum_category_count": MIN_CATEGORY_COUNT,
-            "maximum_categories": MAX_CATEGORIES,
-        },
         **{target: _target_summary(rows, target, features) for target in TARGETS},
     }

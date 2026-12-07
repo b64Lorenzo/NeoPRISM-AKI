@@ -99,17 +99,13 @@ column = stage
     ]:
         directory = tmp_path / "models" / kind
         artifact = json.loads((directory / "model.json").read_text())
-        assert artifact["training"]["training_patients"] is None
-        assert artifact["training"]["validation_patients"] is None
+        assert artifact["training"]["training_patients"] == 12
+        assert artifact["training"]["validation_patients"] == 4
         assert artifact["transformer"]["features"] == ["preoperative/age"]
         metrics = json.loads((directory / "validation/metrics.json").read_text())
         assert metrics["labels"] == ([0, 1, 2, 3] if target == "aki_stage" else [-1, 1])
-        assert metrics["privacy_suppressed"] is True
-        assert all(
-            value is None
-            for row in metrics["confusion_matrix"]
-            for value in row
-        )
+        assert "privacy_suppressed" not in metrics
+        assert sum(map(sum, metrics["confusion_matrix"])) == 4
         assert (directory / "validation/confusion_matrix.html").is_file()
 
 

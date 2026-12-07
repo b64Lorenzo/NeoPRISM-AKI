@@ -11,7 +11,6 @@ from src.preprocessing.operation_metadata import load_operation_windows
 from src.preprocessing.parameters.config import load_config as load_parameter_config
 from src.preprocessing.plotting.data import load_observations
 from src.preprocessing.plotting.selection import ParameterInfo
-from src.utils.privacy import MINIMUM_PUBLIC_COUNT, suppress_small_cell
 
 
 def _aggregate(rows, kind, how):
@@ -46,24 +45,6 @@ EVIDENCE_FIELDS = (
 SIDECAR_FIELDS = ('patient_id', 'operation_id', *TARGET_FIELDS, 'highest_observed_stage',
                   'operation_count', 'assessed_operations', 'postoperative_mode', 'label_source',
                   *EVIDENCE_FIELDS)
-
-
-def _small_group_counts(total, counts):
-    """Withhold all mutually exclusive category counts if any cell is small."""
-    values = tuple(counts)
-    if total < MINIMUM_PUBLIC_COUNT or any(value < MINIMUM_PUBLIC_COUNT for value in values):
-        return (None,) * len(values)
-    return values
-
-
-def _missing_count_summary(features, missing, total, *, population_safe):
-    """Publish missing cells only when the population and both sides are large enough."""
-    if not population_safe:
-        return {feature: None for feature in features}
-    return {
-        feature: suppress_small_cell(missing.get(feature, 0), total)
-        for feature in features
-    }
 
 
 def _reject_stale_patient_tables(
@@ -247,27 +228,6 @@ def _build_each_operation(config, catalog, *, require_labels):
         }
 
     episode_count = sum(table['patients'] for table in report_tables.values())
-    # Per-operation groups can overlap; when there is more than one group,
-    # publishing exact group sizes alongside their union can reveal a small
-    # intersection even if every displayed group meets the threshold.
-    operation_population_safe = (
-        len(report_tables) == 1
-        and len(all_patients_seen) >= MINIMUM_PUBLIC_COUNT
-        and all(table['patients'] >= MINIMUM_PUBLIC_COUNT for table in report_tables.values())
-    )
-    operation_labels_safe = len(report_tables) == 1
-    for table in report_tables.values():
-        if require_labels:
-            safe_counts = _small_group_counts(
-                table['patients'],
-                (table['labeled_no_aki'], table['labeled_aki'], table['unlabeled_patients']),
-            )
-            operation_labels_safe = operation_labels_safe and all(
-                count is not None for count in safe_counts
-            )
-            table['labeled_no_aki'], table['labeled_aki'], table['unlabeled_patients'] = safe_counts
-        if not operation_population_safe:
-            table['patients'] = None
 
     sidecar = None
     if require_labels:
@@ -280,22 +240,17 @@ def _build_each_operation(config, catalog, *, require_labels):
     else:
         (config.output_dir / 'operation_labels.csv').unlink(missing_ok=True)
 
-    label_counts = (
-        _small_group_counts(episode_count, (counts[-1], counts[1], unlabeled))
-        if require_labels and operation_labels_safe else (None, None, None)
-    )
+    label_counts = (counts[-1], counts[1], unlabeled) if require_labels else (None, None, None)
     report = {
         'input_file': None,
         'input_files': input_files,
         'operation_labels_file': str(sidecar) if sidecar is not None else None,
-        'patients': episode_count if operation_population_safe else None,
-        'unique_patients': (
-            len(all_patients_seen) if operation_population_safe else None
-        ),
+        'patients': episode_count,
+        'unique_patients': len(all_patients_seen),
         'features': list(config.features),
-        'missing_by_feature': _missing_count_summary(
-            config.features, missing, episode_count, population_safe=operation_population_safe
-        ),
+        'missing_by_feature': {
+            feature: missing.get(feature, 0) for feature in config.features
+        },
         'unlabeled_patients': label_counts[2],
         'labeled_no_aki': label_counts[0],
         'labeled_aki': label_counts[1],
@@ -378,18 +333,14 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
         sidecar_path.unlink(missing_ok=True)
     sidecar = sidecar_path if operation_label_rows else None
     patient_count = len(patients)
-    label_counts = (
-        _small_group_counts(patient_count, (counts[-1], counts[1], excluded))
-        if require_labels else (None, None, None)
-    )
+    label_counts = (counts[-1], counts[1], excluded) if require_labels else (None, None, None)
     report = {
         'input_file': str(output),
-        'patients': patient_count if patient_count >= MINIMUM_PUBLIC_COUNT else None,
+        'patients': patient_count,
         'features': list(config.features),
-        'missing_by_feature': _missing_count_summary(
-            config.features, missing, patient_count,
-            population_safe=patient_count >= MINIMUM_PUBLIC_COUNT,
-        ),
+        'missing_by_feature': {
+            feature: missing.get(feature, 0) for feature in config.features
+        },
         'unlabeled_patients': label_counts[2],
         'labeled_no_aki': label_counts[0],
         'labeled_aki': label_counts[1],

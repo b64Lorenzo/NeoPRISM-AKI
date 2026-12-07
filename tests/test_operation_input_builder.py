@@ -164,13 +164,13 @@ def test_each_mode_writes_separate_patient_tables_and_operation_label_sidecar(tm
         ('p1', '1', '2'), ('p2', '1', '1'), ('p1', '2', '0'),
     ]
     summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
-    assert summary['operation_tables']['1']['patients'] is None
-    assert summary['operation_tables']['2']['patients'] is None
+    assert summary['operation_tables']['1']['patients'] == 2
+    assert summary['operation_tables']['2']['patients'] == 1
 
 
 @pytest.mark.parametrize('postoperative_mode', ['each', 'combined'])
 @pytest.mark.parametrize('patient_count', [1, 2, 3, 4])
-def test_small_cohort_summary_suppresses_exact_counts(
+def test_small_cohort_summary_reports_exact_counts(
     tmp_path, postoperative_mode, patient_count
 ):
     config = setup_builder(tmp_path, patient_count=patient_count)
@@ -186,24 +186,27 @@ def test_small_cohort_summary_suppresses_exact_counts(
 
     report = build(config)
     summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
+    expected_patients = patient_count + 1 if postoperative_mode == 'each' else patient_count
+    target_count = ('labeled_no_aki', 'labeled_aki', 'unlabeled_patients')
+    expected_missing = {feature: 0 for feature in config.features}
+    if postoperative_mode == 'combined':
+        expected_missing['intraoperative/pulse'] = patient_count
     for output in (report, summary):
-        assert output['patients'] is None
-        assert output['missing_by_feature'] == {feature: None for feature in config.features}
-        assert output['labeled_no_aki'] is None
-        assert output['labeled_aki'] is None
-        assert output['unlabeled_patients'] is None
+        assert output['patients'] == expected_patients
+        assert output['missing_by_feature'] == expected_missing
+        assert all(isinstance(output[field], int) for field in target_count)
+        assert sum(output[field] for field in target_count) == expected_patients
         if postoperative_mode == 'each':
-            assert output['unique_patients'] is None
+            assert output['unique_patients'] == patient_count
             assert all(
-                table['patients'] is None
-                and table['labeled_no_aki'] is None
-                and table['labeled_aki'] is None
-                and table['unlabeled_patients'] is None
-                for table in output['operation_tables'].values()
+                table['patients'] == (patient_count if operation_id == '1' else 1)
+                and sum(table[field] for field in target_count) == table['patients']
+                for operation_id, table in output['operation_tables'].items()
             )
 
 
-def test_summary_reports_population_total_at_five_but_withholds_small_cells(tmp_path):
+
+def test_summary_reports_exact_counts_at_five_patients(tmp_path):
     config = setup_builder(tmp_path, patient_count=5)
     config_path = tmp_path / 'config/inputsModel.ini'
     config_path.write_text(
@@ -217,13 +220,16 @@ def test_summary_reports_population_total_at_five_but_withholds_small_cells(tmp_
     report = build(config)
 
     assert report['patients'] == 5
-    assert report['labeled_no_aki'] is None
-    assert report['labeled_aki'] is None
-    assert report['unlabeled_patients'] is None
-    assert report['missing_by_feature'] == {feature: None for feature in config.features}
+    assert report['labeled_no_aki'] == 2
+    assert report['labeled_aki'] == 3
+    assert report['unlabeled_patients'] == 0
+    assert report['missing_by_feature'] == {
+        'preoperative/age': 0,
+        'intraoperative/pulse': 5,
+    }
 
 
-def test_each_mode_suppresses_counts_for_five_person_groups_with_one_overlap(tmp_path):
+def test_each_mode_reports_exact_group_and_union_counts_with_overlap(tmp_path):
     config = setup_builder(tmp_path, patient_count=5)
     extra_patients = ['p6', 'p7', 'p8', 'p9']
     ages = {patient: 10 + index for index, patient in enumerate(extra_patients)}
@@ -266,20 +272,20 @@ def test_each_mode_suppresses_counts_for_five_person_groups_with_one_overlap(tmp
     report = build(config)
     summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
 
-    # Each operation has five patients, but the groups share only p1; publishing
-    # both group sizes and the nine-person union would reveal an overlap of one.
+    # Exact operation and union counts are intentionally reported, even for small groups.
     for output in (report, summary):
-        assert output['patients'] is None
-        assert output['unique_patients'] is None
-        assert output['missing_by_feature'] == {feature: None for feature in config.features}
-        assert output['labeled_no_aki'] is None
-        assert output['labeled_aki'] is None
-        assert output['unlabeled_patients'] is None
-        assert all(table['patients'] is None for table in output['operation_tables'].values())
-        assert all(table['labeled_no_aki'] is None
-                   and table['labeled_aki'] is None
-                   and table['unlabeled_patients'] is None
-                   for table in output['operation_tables'].values())
+        assert output['patients'] == 10
+        assert output['unique_patients'] == 9
+        assert output['missing_by_feature'] == {feature: 0 for feature in config.features}
+        assert output['labeled_no_aki'] == 5
+        assert output['labeled_aki'] == 5
+        assert output['unlabeled_patients'] == 0
+        assert output['operation_tables']['1']['patients'] == 5
+        assert output['operation_tables']['1']['labeled_no_aki'] == 2
+        assert output['operation_tables']['1']['labeled_aki'] == 3
+        assert output['operation_tables']['2']['patients'] == 5
+        assert output['operation_tables']['2']['labeled_no_aki'] == 3
+        assert output['operation_tables']['2']['labeled_aki'] == 2
 
 
 def test_each_mode_cutoff_is_relative_to_operation_start(tmp_path):
@@ -338,9 +344,9 @@ def test_each_mode_unlabeled_rebuild_removes_sidecar_after_labeled_tables_are_re
         assert Path(path).name == "patients_unlabeled.csv"
     summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
     for output in (report, summary):
-        assert output['patients'] is None
-        assert output['unique_patients'] is None
-        assert output['missing_by_feature'] == {feature: None for feature in config.features}
+        assert output['patients'] == 3
+        assert output['unique_patients'] == 2
+        assert output['missing_by_feature'] == {feature: 0 for feature in config.features}
 
 
 def test_patient_level_mode_writes_operation_outcome_sidecar(tmp_path):

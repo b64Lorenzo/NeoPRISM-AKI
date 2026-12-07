@@ -1,6 +1,9 @@
 from src.models.rosenblatt_perceptron.core import train
 from src.models.rosenblatt_perceptron.plots import charts
-from src.models.rosenblatt_perceptron.plots.charts import save_training_plots, save_validation_plots
+from src.models.rosenblatt_perceptron.plots.charts import (
+    save_training_plots,
+    save_validation_plots,
+)
 from src.models.rosenblatt_perceptron.validation.metrics import evaluate
 
 
@@ -56,7 +59,7 @@ class _PlotStub:
 
 
 def test_epoch_history_and_csv(tmp_path):
-    model, stats = train([[-2.0],[-1.0],[1.0],[2.0]],[-1,-1,1,1],epochs=20)
+    _model, stats = train([[-2.0],[-1.0],[1.0],[2.0]],[-1,-1,1,1],epochs=20)
     history=stats["history"]
     assert len(history)==stats["epochs_run"]
     assert history[-1]["violations"]==0
@@ -71,12 +74,10 @@ def test_holdout_plots_are_optional(tmp_path):
     assert tmp_path.is_dir()
 
 
-def test_raw_small_confusion_metrics_are_suppressed_at_plot_boundary(
-    tmp_path, monkeypatch
-):
-    y_true = [1, 1]
-    scores = [0.1, 0.2]
-    metrics = evaluate(y_true, [1, 1], scores)
+def test_raw_small_confusion_metrics_are_plotted(tmp_path, monkeypatch):
+    y_true = [-1, 1]
+    scores = [-0.1, 0.2]
+    metrics = evaluate(y_true, [-1, 1], scores)
     assert "privacy_suppressed" not in metrics
 
     plot = _PlotStub()
@@ -85,5 +86,5 @@ def test_raw_small_confusion_metrics_are_suppressed_at_plot_boundary(
 
     assert len(paths) == 3
     assert plot.subplot_calls == 3
-    assert plot.text_calls == 3
-    assert plot.bar_calls == 0
+    assert plot.text_calls == 0
+    assert plot.bar_calls == 1

@@ -83,8 +83,8 @@ def test_actual_cli_and_xml_train_and_predict_new_targets(tmp_path, prefix, targ
     assert cli["target_column"] == xml["target_column"] == target
     assert cli["target_semantics"] == xml["target_semantics"]
     assert cli["transformer"] == xml["transformer"]
-    assert cli["training"]["excluded_unlabeled"] is None
-    assert xml["training"]["excluded_unlabeled"] is None
+    assert cli["training"]["excluded_unlabeled"] == 1
+    assert xml["training"]["excluded_unlabeled"] == 1
     assert cli["model_type"] == xml["model_type"]
     if prefix == "rosenblatt":
         assert cli["weights"] == xml["weights"]

@@ -3,6 +3,28 @@
 Project releases use `vX.Y.Z` tags. See [the release process](docs/release-process.md).
 
 
+## [0.9.1] — 2026-12-07
+
+### Added
+
+- Support provisional binary AKI labels when no creatinine criterion window is configured; stricter evidence-derived labels still require an explicit window.
+
+### Changed
+
+- Remove small-cell suppression from cohort summaries, input-builder summaries, classification metrics, and plots. Reports now include exact aggregate counts, supports, missingness and observed categories; cohort summary schema is version 3.
+- Keep mortality as unknown unless source evidence establishes the configured outcome horizon. `q_umcg_aki_marco.adm_deceased` remains a candidate field, not a verified postoperative 30-day endpoint.
+- Clarify that provisional binary creatinine labels can omit `window_hours` and do not establish adequate follow-up or a strict negative label.
+
+### Fixed
+
+- Exclude creatinine measurements at or after a verified death time when deriving provisional binary AKI labels, so post-mortem values cannot determine the target.
+- Respect a reviewed renal-follow-up end when selecting provisional binary creatinine observations, without treating that cutoff alone as adequate evidence for a strict negative.
+
+### Safety and scope
+
+- Identifier-like feature columns and patient-level records remain excluded from cohort summaries. Split artifacts contain patient identifiers and require restricted handling.
+- Verification uses synthetic fixtures only; no patient/cohort records or local clinical mappings are included.
+
 ## [0.9.0] — 2026-12-05
 
 ### Changed

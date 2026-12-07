@@ -159,15 +159,15 @@ def test_fit_filters_before_split_and_reports_separate_exclusions(tmp_path):
     )
 
     assert result["training"]["evidence_filter"] == "scr"
-    assert result["training"]["excluded_evidence"] is None
-    assert result["training"]["excluded_unlabeled"] is None
+    assert result["training"]["excluded_evidence"] == 4
+    assert result["training"]["excluded_unlabeled"] == 1
     split = json.loads((output / "split.json").read_text(encoding="utf-8"))
     assert split["evidence_filter"] == "scr"
-    assert split["excluded_evidence"] is None
-    assert split["excluded_unlabeled"] is None
+    assert split["excluded_evidence"] == 4
+    assert split["excluded_unlabeled"] == 1
     summary = json.loads((output / "cohort_summary.json").read_text(encoding="utf-8"))
-    assert summary["aki_label"]["known_label_patients"] is None
-    assert summary["aki_label"]["unknown_label_patients"] is None
+    assert summary["aki_label"]["known_label_patients"] == 13
+    assert summary["aki_label"]["unknown_label_patients"] == 1
     selected = set(split["training_patient_ids"] + split["validation_patient_ids"])
     assert all("synthetic_3_" not in pid for pid in selected)
     assert "synthetic_unknown_evidence" not in selected

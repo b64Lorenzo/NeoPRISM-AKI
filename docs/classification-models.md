@@ -48,19 +48,19 @@ Kernels in `src.models.logistic_regression` and `src.models.neural_network` expo
 
 ## Artifacts and interpretation
 
-| Artifact | Meaning / privacy |
+| Artifact | Contents / handling |
 |---|---|
-| `model.json` | Versioned parameters, target semantics, frozen transform; no patient IDs |
-| `split.json`, validation/novel predictions | **Sensitive** patient identifiers |
+| `model.json` | Versioned parameters, target semantics, and frozen transform; no patient IDs |
+| `split.json`, validation/novel predictions | Contain patient identifiers; store and share with appropriate access controls |
 | `history.csv`, `training.html` | In-sample loss/accuracy, not validation curves; [Rosenblatt histories](model-plots.md) differ |
-| `validation/metrics.json`, `confusion_matrix.csv/.html/.png` | Rows true, columns predicted; binary `[-1,+1]`, stage `[0,1,2,3]`, absent classes included; small-cell reports are suppressed |
-| `validation/roc_curve.html` | Continuous held-out scores; target-specific positive class, or stage one-vs-rest macro AUROC; suppressed with unsafe confusion counts |
-| `cohort_summary.json` | Original matrix grouped by model targets **before** evidence filtering/splitting; aggregate only |
+| `validation/metrics.json`, `confusion_matrix.csv/.html/.png` | Exact held-out counts and metrics; rows true, columns predicted; binary `[-1,+1]`, stage `[0,1,2,3]`, absent classes included |
+| `validation/roc_curve.html` | Continuous held-out scores; target-specific positive class, or stage one-vs-rest macro AUROC |
+| `cohort_summary.json` | Exact aggregate counts/statistics over the original matrix before evidence filtering/splitting; identifier-like features and patient IDs are excluded |
 
-Five-count suppression also applies to classifier outputs. Training, validation, evidence-exclusion and unlabeled-exclusion totals are withheld together from the returned training stats and `model.json` when any linked count is below five; `split.json` exclusion totals follow the same rule. If any validation confusion-matrix cell is below five, all matrix cells, per-class supports and dependent metrics are withheld from the returned result and `metrics.json`; CSV cells read `SUPPRESSED`, and HTML/PNG reports are replaced with count-free notices. ROC counts and curves are also suppressed in that case. `privacy_suppressed: true` distinguishes privacy suppression from undefined metrics; `null` is not zero. ROC otherwise uses scores, not hard predictions. Undefined stage AUROCs are listed/excluded from macro AUROC. Other macro metrics average defined class values; balanced accuracy averages recall. PNGs need matplotlib. `src.models.evaluation.save_classification_report` is reusable; partial score matrices require exact `score_labels` mapping, except one-dimensional binary positive scores.
+No small-cell or high-cardinality suppression is applied to classification metrics or cohort summaries. Counts reflect the actual supplied cohort and validation split; interpret them in context and handle artifacts containing patient identifiers as sensitive. ROC/AUROC may be undefined when the held-out labels do not contain the classes required for the calculation. `null` in metrics means undefined, not zero. ROC otherwise uses scores, not hard predictions. Undefined stage AUROCs are listed/excluded from macro AUROC. Other macro metrics average defined class values; balanced accuracy averages recall. PNGs need matplotlib. `src.models.evaluation.save_classification_report` is reusable; partial score matrices require exact `score_labels` mapping, except one-dimensional binary positive scores.
 
-Validation plot writers independently fail closed on missing, malformed or small confusion-matrix cells, including when called with raw metrics. Generating reports for a different target removes stale ROC, precision-recall and classification-metric PNGs from the validation plot directory.
+Validation plot writers report the exact confusion matrix, including small cells. Generating reports for a different target removes stale ROC, precision-recall and classification-metric PNGs from the validation plot directory.
 
-Cohort summaries infer no clinical units: features with finite numeric observed values are numeric, otherwise categorical. Quartiles interpolate. Target groups with fewer than five rows are omitted; exact target totals, group sizes, and all feature observation/missingness counts and percentages are withheld. Numeric statistics require at least five observed values. Categorical categories appear only when every cell has at least five observations and the field has no more than twenty categories; category counts and percentages remain withheld, otherwise the whole categorical summary is suppressed. Identifier-like features are omitted. **Aggregate-only output is not formal de-identification**; review before sharing.
+Cohort summaries infer no clinical units: features with finite numeric observed values are numeric, otherwise categorical. Quartiles interpolate. Exact target totals, group sizes, feature observation/missingness counts and percentages, and all observed categorical values are included, even for small groups. Identifier-like features are omitted, and the summary never emits patient-level records or IDs. Aggregate-only output is not formal de-identification; review before sharing.
 
 Perceptron scores are not probabilities; softmax probabilities are not calibrated clinical risks. Inference is not clinical truth. Synthetic tests imply no patient performance; external validation, calibration, uncertainty and drift assessment remain necessary.

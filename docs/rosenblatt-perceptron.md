@@ -56,7 +56,7 @@ uv run python -m src.cli rosenblatt-predict --model path/to/rosenblatt/model.jso
 | `favourable_label` | Binary course learner; `-1` Unfavourable, `+1` Favourable |
 | `aki_stage` | Four independent one-vs-rest fits; largest raw score wins, ties `[0,1,2,3]` |
 
-All four model targets are implemented; recorded `B_i`/`D_i`/`G_i` bits and outcome metadata are not predictors or targets. Unknown eligibility is target-specific. Stage scores are not mutually calibrated probabilities; one-vs-rest is a modelling assumption, not clinical validation. Shared [split/transforms, outputs, metrics and privacy](classification-models.md) apply. Binary inference exports a target-aware `decision_score`; stage inference exports `decision_score_<stage>`. Frozen inference never refits, needs no clinical truth and does not start/import Ray.
+All four model targets are implemented; recorded `B_i`/`D_i`/`G_i` bits and outcome metadata are not predictors or targets. Unknown eligibility is target-specific. Stage scores are not mutually calibrated probabilities; one-vs-rest is a modelling assumption, not clinical validation. Shared [split/transforms, outputs and exact aggregate metrics](classification-models.md) apply. Binary inference exports a target-aware `decision_score`; stage inference exports `decision_score_<stage>`. Frozen inference never refits, needs no clinical truth and does not start/import Ray.
 
 ## Migration from the earlier adaptation
 

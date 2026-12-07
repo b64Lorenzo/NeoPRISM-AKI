@@ -84,11 +84,11 @@ Numeric aggregation: `patient_mean|patient_median|patient_min|patient_max|patien
 | `each` | Extraction must use `operation_mode=independent`, `postoperative_mode=each`; matrices under `operations/operation_NNN/`, no pooled matrix |
 | `--unlabeled` | `patients_unlabeled.csv`: same feature schema, no clinical targets |
 | `operation_labels.csv` | All episode targets and reviewed evidence keyed by patient/operation; patient-only adjudications are never copied to episodes |
-| `summary.json` | Disclosure-controlled AKI counts and missingness, plus selected mode |
+| `summary.json` | Exact AKI counts and missingness for the selected mode, plus selected mode |
 
 When switching between `each` and pooled modes, or between labeled and unlabeled builds, the builder refuses to proceed if patient-level tables from the prior mode remain. Move those tables aside or use a fresh output directory; the builder does not silently delete patient-level data.
 
-`summary.json` applies five-count suppression. In `last`/`combined`, patient totals are null below five; mutually exclusive target counts are withheld together when any category is below five, and missingness cells are shown only when the population is safe and both missing and observed counts meet the threshold. In `each`, all population, missingness and outcome counts are withheld when multiple operation groups are emitted, because their overlap can reveal a small intersection even when each group has at least five patients. With one operation group, the usual five-count and complementary-cell rules apply. A JSON `null` means suppressed, not zero. The patient matrices and operation-label sidecar remain row-level data; this summary is not de-identification.
+`summary.json` reports the exact observed AKI label, stage, patient, operation, and missingness counts for the selected build mode. Counts are included even when small, and operation-group totals may overlap in `each` mode. The patient matrices and operation-label sidecar remain row-level data; this summary is aggregate but not de-identification.
 
 Labeled matrices include recorded `B_i`/`D_i`/`G_i`, signed `aki_label`/`mortality_label`/`favourable_label`, ordinal `aki_stage`, target status/reason fields and the `aki_evidence` tag; unknowns stay blank. All four signed/ordinal labels are supported `target_column` values. Raw bits and assessment metadata are **not** targets. Operation-keyed review evidence remains in `operation_labels.csv`. Binary AKI positivity does not establish an ordinal stage. See [outcome semantics](aki-labeling-protocol.md).
 
@@ -125,4 +125,4 @@ If a desired feature is absent, use the matching extraction/configuration and re
 
 Training `--evidence-filter` (XML `evidenceFilter`) applies **before splitting**: `all` includes unknown; `scr` keeps scr/both; `urine_output` keeps urine_output/both; `either` keeps all four known tags; `both` keeps only both. Outputs record filter/exclusion counts. This AKI-modality filter is opt-in, not mortality ascertainment.
 
-Frozen training transforms and privacy-aware aggregate reporting are described once in [classification](classification-models.md).
+Frozen training transforms and aggregate cohort reporting are described once in [classification](classification-models.md).

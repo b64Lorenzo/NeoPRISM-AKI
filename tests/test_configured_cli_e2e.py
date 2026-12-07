@@ -82,17 +82,10 @@ def _verify(output, kind):
     split = json.loads((output / "split.json").read_text())
     metrics = json.loads((output / "validation/metrics.json").read_text())
     assert len(table) == 5
-    if metrics["privacy_suppressed"]:
-        assert all(
-            value is None
-            for row in metrics["confusion_matrix"]
-            for value in row
-        )
-        assert all(value == "SUPPRESSED" for row in table[1:] for value in row[1:])
-    else:
-        assert sum(int(value) for row in table[1:] for value in row[1:]) == len(
-            split["validation_patient_ids"]
-        )
+    assert "privacy_suppressed" not in metrics
+    assert sum(int(value) for row in table[1:] for value in row[1:]) == len(
+        split["validation_patient_ids"]
+    )
     return split
 
 

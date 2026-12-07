@@ -49,17 +49,23 @@ def test_multiclass_report_preserves_undefined_metrics(tmp_path):
         [0, 1, 1, 1],
         labels=[0, 1, 2, 3],
     )
-    assert result["privacy_suppressed"] is True
-    assert result["accuracy"] is None
-    assert result["confusion_matrix"] == [[None] * 4 for _ in range(4)]
-    assert all(item["support"] is None for item in result["per_class"])
+    assert "privacy_suppressed" not in result
+    assert result["accuracy"] == 0.5
+    assert result["confusion_matrix"] == [
+        [1, 1, 0, 0],
+        [0, 1, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 0, 0],
+    ]
+    assert all(item["support"] is not None for item in result["per_class"])
     assert json.loads((tmp_path / "metrics.json").read_text()) == result
     with (tmp_path / "confusion_matrix.csv").open(newline="") as stream:
         rows = list(csv.reader(stream))
-    assert rows == [
-        ["true/predicted", "0", "1", "2", "3"],
-        *[[label, "SUPPRESSED", "SUPPRESSED", "SUPPRESSED", "SUPPRESSED"]
-          for label in ("0", "1", "2", "3")],
+    assert rows[1:] == [
+        ["0", "1", "1", "0", "0"],
+        ["1", "0", "1", "0", "0"],
+        ["2", "0", "1", "0", "0"],
+        ["3", "0", "0", "0", "0"],
     ]
     assert (tmp_path / "confusion_matrix.html").is_file()
 

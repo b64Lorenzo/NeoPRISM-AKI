@@ -221,8 +221,10 @@ def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSett
         raise ValueError('Per-operation labels require an operation_id column in the external label CSV')
     windows = windows or load_operation_windows(Path(extracted_dir), patients)
     reviewed = load_episode_evidence(settings.outcomes.evidence_csv, windows)
-    clinical = (derive_labels(extracted_dir, patients, settings.clinical, reviewed)
-                if settings.source != 'external' else {})
+    clinical = (derive_labels(
+        extracted_dir, patients, settings.clinical, reviewed,
+        simple_binary=settings.kind == 'binary')
+        if settings.source != 'external' else {})
     modality = _read_evidence(settings.csv_path, patients)
     results = {}
     for patient in patients:

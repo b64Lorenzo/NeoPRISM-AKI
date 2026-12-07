@@ -26,10 +26,13 @@ class ClinicalLabelConfig:
     require_baseline: bool = True
     postoperative_mode: str = 'last'
 
-    def validate(self) -> None:
-        """Require an explicit creatinine mapping and complete enabled protocol."""
-        for name in ('creatinine_parameter_id', 'creatinine_unit', 'baseline_strategy',
-                     'window_hours', 'threshold_profile'):
+    def validate(self, *, require_window: bool = True) -> None:
+        """Require explicit mappings, and a window when the selected target needs one."""
+        required = ('creatinine_parameter_id', 'creatinine_unit', 'baseline_strategy',
+                    'threshold_profile')
+        if require_window:
+            required += ('window_hours',)
+        for name in required:
             value = getattr(self, name)
             if value is None or (isinstance(value, str) and not value.strip()):
                 raise ValueError(f'clinical_aki.{name} is required for clinical derivation')
@@ -40,7 +43,9 @@ class ClinicalLabelConfig:
         if self.threshold_profile not in {'neonatal_2017', 'kdigo_2012'}:
             raise ValueError('Invalid threshold_profile')
         window_hours = self.window_hours
-        if window_hours is None or not math.isfinite(window_hours) or window_hours <= 0:
+        if window_hours is not None and (not math.isfinite(window_hours) or window_hours <= 0):
+            raise ValueError('window_hours must be positive and finite')
+        if require_window and window_hours is None:
             raise ValueError('window_hours must be positive and finite')
         creatinine_unit = self.creatinine_unit
         if creatinine_unit is None:
@@ -107,8 +112,8 @@ def _observed_stage(pre: list, post: list, options: ClinicalLabelConfig) -> tupl
 
 
 def _assess_operation(window: OperationWindow, phases: dict, options: ClinicalLabelConfig,
-                      evidence) -> dict:
-    """Ascertain renal occurrence separately from the maximum ordinal severity."""
+                      evidence, *, simple_binary: bool = False) -> dict:
+    """Assess renal occurrence; binary mode can use available samples without review."""
     from src.preprocessing.inputsModel.outcomes import (
         normalize_outcome,
         validate_episode_evidence,
@@ -129,32 +134,40 @@ def _assess_operation(window: OperationWindow, phases: dict, options: ClinicalLa
     reason = None
     if evidence.termination == 'intraoperative_death':
         reason = 'intraoperative_death_nonassessable'
-    elif evidence.termination != 'live':
+    elif not simple_binary and evidence.termination != 'live':
         reason = 'operation_termination_unknown'
     if reason is not None:
         return normalize_outcome({**result, 'reason': reason})
     window_hours = options.window_hours
-    if window_hours is None:
+    if window_hours is None and not simple_binary:
         raise ValueError('clinical_aki.window_hours is required for clinical derivation')
-    horizon = operation_end + 60 * window_hours
-    if not math.isfinite(horizon):
+    horizon = operation_end + 60 * window_hours if window_hours is not None else None
+    if horizon is not None and not math.isfinite(horizon):
         raise ValueError('Renal deadline must be finite')
     transition = getattr(window, 'postoperative_transition', None)
-    observation_caps = [cap for cap in (window.postoperative_end, transition,
-                                         evidence.verified_death_minutes) if cap is not None]
+    observation_caps = [cap for cap in (window.postoperative_end, transition) if cap is not None]
+    if evidence.verified_death_minutes is not None:
+        observation_caps.append(evidence.verified_death_minutes)
     verified_postoperative_end = (
         None if getattr(window, 'transition_status', 'unverified') == 'next_operation_start'
         else window.postoperative_end
     )
-    censoring_caps = [cap for cap in (verified_postoperative_end, transition,
-                                       evidence.verified_death_minutes) if cap is not None]
-    ascertainment_end = min([horizon, *censoring_caps])
-    followup_complete = (
-        evidence.renal_followup_end_minutes is not None
-        and evidence.renal_followup_end_minutes >= ascertainment_end
-    )
+    censoring_caps = [cap for cap in (verified_postoperative_end, transition) if cap is not None]
+    if not simple_binary and evidence.verified_death_minutes is not None:
+        censoring_caps.append(evidence.verified_death_minutes)
+    if simple_binary:
+        followup_complete = False
+    else:
+        if horizon is None:
+            raise ValueError('clinical_aki.window_hours is required for strict clinical derivation')
+        ascertainment_end = min([horizon, *censoring_caps])
+        followup_complete = (
+            evidence.renal_followup_end_minutes is not None
+            and evidence.renal_followup_end_minutes >= ascertainment_end
+        )
     post = sorted((t, value) for t, value, operation_id in phases['postoperative']
-                  if t is not None and window.end <= t <= horizon
+                  if t is not None and window.end <= t
+                  and (horizon is None or t <= horizon)
                   and (evidence.renal_followup_end_minutes is None
                        or t <= evidence.renal_followup_end_minutes)
                   and all(t < cap for cap in observation_caps)
@@ -165,6 +178,18 @@ def _assess_operation(window: OperationWindow, phases: dict, options: ClinicalLa
     if not post:
         return normalize_outcome({**result, 'reason': 'no_postoperative_creatinine_in_window'})
     observed, _ = _observed_stage(pre, post, options)
+    if simple_binary:
+        binary = 1 if observed > 0 else (-1 if pre else None)
+        reason = 'provisional_creatinine_only' if binary is not None else 'no_valid_preoperative_baseline'
+        stage = observed if observed == 3 else None
+        return normalize_outcome({
+            **result,
+            'stage': stage,
+            'binary_label': binary,
+            'highest_observed_stage': observed,
+            'reason': reason,
+            'aki_stage_reason': 'creatinine_only' if stage is not None else 'maximum_stage_unascertained',
+        })
     negative_adequate = bool(pre) and evidence.renal_negative_adequate is True and followup_complete
     maximum_ascertained = bool(pre) and evidence.renal_maximum_ascertained is True and followup_complete
     binary = 1 if observed > 0 else (-1 if negative_adequate else None)
@@ -190,17 +215,16 @@ def select_operation_results(mapping: Mapping[int, dict], mode: str) -> dict:
 
 
 def derive_labels(extracted_dir, patient_ids: list[str], options: ClinicalLabelConfig,
-                  evidence: Mapping | None = None):
-    """Assess each indexed renal window using explicit reviewed ascertainment.
+                  evidence: Mapping | None = None, *, simple_binary: bool = False):
+    """Assess renal windows strictly, or derive provisional binary creatinine labels.
 
-    Horizon and follow-up are inclusive; transitions and death are exclusive.
-    No reviewed row means unknown, not live completion or adequate monitoring.
-    Optional newer metadata is accessed explicitly without requiring it in older
-    OperationWindow constructors. A missing later local reference stays unknown.
+    Strict mode requires reviewed ascertainment and a configured horizon. Simple
+    binary mode can use available postoperative samples without either, but its
+    negative label is provisional and does not imply complete follow-up.
     """
     from src.preprocessing.inputsModel.outcomes import EpisodeEvidence
 
-    options.validate()
+    options.validate(require_window=not simple_binary)
     creatinine_parameter_id = options.creatinine_parameter_id
     creatinine_unit = options.creatinine_unit
     if creatinine_parameter_id is None or creatinine_unit is None:
@@ -231,7 +255,8 @@ def derive_labels(extracted_dir, patient_ids: list[str], options: ClinicalLabelC
         operations = {}
         for window in windows[patient]:
             operations[window.operation_id] = _assess_operation(
-                window, grouped[patient], options,
-                evidence.get((patient, window.operation_id), EpisodeEvidence()))
+                window, grouped.get(patient, {}), options,
+                evidence.get((patient, window.operation_id), EpisodeEvidence()),
+                simple_binary=simple_binary)
         results[patient] = select_operation_results(operations, options.postoperative_mode)
     return results

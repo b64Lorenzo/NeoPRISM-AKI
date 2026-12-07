@@ -130,12 +130,12 @@ def test_every_model_fits_roundtrips_and_reports_each_target(tmp_path, model_typ
         assert artifact["target_semantics"]["positive_label"] == 1
         assert artifact["target_semantics"]["positive_is_adverse"] is (target != "favourable_label")
     assert artifact["transformer"]["features"] == ["preoperative/x"]
-    assert result["training"]["excluded_unlabeled"] is None
+    assert result["training"]["excluded_unlabeled"] == 1
     assert result["metrics"]["labels"] == list(TARGET_CLASSES[target])
     assert result["metrics"]["roc"]["average"] == ("macro_ovr" if target == "aki_stage" else "binary")
-    assert result["training"]["training_patients"] is None
-    assert result["training"]["validation_patients"] is None
     assert len(split["training_patient_ids"]) + len(split["validation_patient_ids"]) == 17
+    assert result["training"]["training_patients"] == len(split["training_patient_ids"])
+    assert result["training"]["validation_patients"] == len(split["validation_patient_ids"])
     if model_type == "rosenblatt_perceptron":
         _model, _transformer = load_rosenblatt(output / "model.json")
         assert artifact["model_type"] == ("multiclass_rosenblatt_perceptron" if target == "aki_stage" else "binary_rosenblatt_perceptron")
@@ -146,19 +146,23 @@ def test_every_model_fits_roundtrips_and_reports_each_target(tmp_path, model_typ
         assert execution["backend"] == "ray"
         assert execution["worker_pid"] != os.getpid()
     summary = json.loads((output / "cohort_summary.json").read_text(encoding="utf8"))
-    assert summary[target]["known_label_patients"] is None
-    assert summary[target]["unknown_label_patients"] is None
+    known_rows = [row for row in rows if row[target] not in {"", "NA", None}]
+    label_counts = {
+        label: sum(1 for row in known_rows if int(row[target]) == label)
+        for label in TARGET_CLASSES[target]
+    }
+    assert summary[target]["known_label_patients"] == len(known_rows)
+    assert summary[target]["unknown_label_patients"] == len(rows) - len(known_rows)
     labels = artifact["target_semantics"]["labels"]
     expected_groups = [
         labels[str(label)]
         for label in TARGET_CLASSES[target]
-        if sum(
-            1 for row in rows
-            if row[target] not in {"", "NA"} and int(row[target]) == label
-        ) >= 5
+        if label_counts[label] > 0
     ]
     assert [group["name"] for group in summary[target]["groups"]] == expected_groups
-    assert all(group["patients"] is None for group in summary[target]["groups"])
+    assert {group["label"]: group["patients"] for group in summary[target]["groups"]} == {
+        label: count for label, count in label_counts.items() if count > 0
+    }
     assert all(set(group["features"]) == {"preoperative/x"} for group in summary[target]["groups"])
     with (output / "validation/confusion_matrix.csv").open(newline="", encoding="utf8") as stream:
         assert next(csv.reader(stream))[1:] == list(artifact["target_semantics"]["labels"].values())

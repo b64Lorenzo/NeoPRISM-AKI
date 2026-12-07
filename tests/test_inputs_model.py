@@ -81,13 +81,13 @@ column = aki_label
             w.writerow(['','sex',sex,'','str','epic.sex'])
     config=load_config(root/'config/inputsModel.ini')
     result=build(config)
-    assert result['patients'] is None
-    assert result['labeled_no_aki'] is None
-    assert result['labeled_aki'] is None
-    assert result['unlabeled_patients'] is None
+    assert result['patients'] == 2
+    assert result['labeled_no_aki'] == 1
+    assert result['labeled_aki'] == 0
+    assert result['unlabeled_patients'] == 1
     assert result['missing_by_feature'] == {
-        'preoperative/age': None,
-        'preoperative/sex': None,
+        'preoperative/age': 0,
+        'preoperative/sex': 0,
     }
     summary = json.loads((root/'results/inputsModel/summary.json').read_text(encoding='utf8'))
     assert summary == result
@@ -106,6 +106,6 @@ column = aki_label
     ]
     Path(result['input_file']).unlink()
     result2=build(config,require_labels=False)
-    assert result2['patients'] is None
+    assert result2['patients'] == 2
     with Path(result2['input_file']).open(newline='', encoding='utf8') as stream:
         assert 'aki_label' not in next(csv.DictReader(stream))

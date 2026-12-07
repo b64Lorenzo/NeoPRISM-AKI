@@ -99,10 +99,10 @@ def test_standalone_filter_is_applied_before_split_and_metadata_is_not_a_feature
 
     artifact = json.loads((output / "model.json").read_text())
     split = json.loads((output / "split.json").read_text())
-    assert result["training"]["excluded_evidence"] is None
+    assert result["training"]["excluded_evidence"] == 8
     assert result["training"]["evidence_filter"] == "both"
-    assert split["excluded_evidence"] is None
-    assert split["excluded_unlabeled"] is None
+    assert split["excluded_evidence"] == 8
+    assert split["excluded_unlabeled"] == 0
     assert len(split["training_patient_ids"]) + len(split["validation_patient_ids"]) == 12
     assert set(split["training_patient_ids"] + split["validation_patient_ids"]) == {
         f"accepted_{i}" for i in range(12)

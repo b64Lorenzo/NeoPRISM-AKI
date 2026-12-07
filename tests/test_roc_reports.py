@@ -47,14 +47,18 @@ def test_multiclass_report_writes_one_vs_rest_curves_and_macro_auc(tmp_path):
         score_kind="probability",
     )
 
-    assert result["privacy_suppressed"] is True
-    assert result["confusion_matrix"] == [[None] * 4 for _ in range(4)]
+    assert "privacy_suppressed" not in result
+    assert result["confusion_matrix"] == [
+        [2, 0, 0, 0],
+        [0, 2, 0, 0],
+        [0, 0, 2, 0],
+        [0, 0, 0, 0],
+    ]
     assert result["roc"]["average"] == "macro_ovr"
-    assert result["roc"]["suppressed"] is True
-    assert result["roc"]["per_class"] == []
+    assert "suppressed" not in result["roc"]
+    assert result["roc"]["per_class"]
     html = (tmp_path / "roc_curve.html").read_text().lower()
-    assert "suppressed" in html
-    assert "stage 0" not in html and "stage 1" not in html
+    assert "stage 0" in html and "stage 1" in html
 
 
 def test_report_rejects_misaligned_or_nonfinite_scores(tmp_path):
@@ -134,12 +138,15 @@ def test_sparse_stage_report_preserves_declared_score_order(tmp_path, score_labe
         score_kind="probability",
     )
 
-    assert report["privacy_suppressed"] is True
-    assert report["confusion_matrix"] == [[None] * 4 for _ in range(4)]
-    assert report["roc_auc"] is None
+    assert "privacy_suppressed" not in report
+    assert report["confusion_matrix"] == [
+        [0, 0, 0, 0],
+        [0, 2, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 2],
+    ]
     assert report["roc"]["average"] == "macro_ovr"
-    assert report["roc"]["suppressed"] is True
-    assert report["roc"]["per_class"] == []
+    assert "suppressed" not in report["roc"]
     assert json.loads((tmp_path / "metrics.json").read_text()) == report
 
 
@@ -166,14 +173,16 @@ def test_report_reuses_single_pass_truth_for_metrics_and_roc(
     )
 
     assert report["labels"] == labels
-    assert report["privacy_suppressed"] is True
-    assert report["confusion_matrix"] == [[None] * len(labels) for _ in labels]
-    assert report["accuracy"] is None
+    assert "privacy_suppressed" not in report
+    assert report["confusion_matrix"] == [
+        [int(actual == predicted) for predicted in labels]
+        for actual in labels
+    ]
+    assert report["accuracy"] == 1.0
     if with_scores:
-        assert report["roc_auc"] is None
-        assert report["roc"]["suppressed"] is True
+        assert "suppressed" not in report["roc"]
         assert (tmp_path / "roc_curve.html").is_file()
-        assert "suppressed" in (tmp_path / "roc_curve.html").read_text().lower()
+        assert "suppressed" not in (tmp_path / "roc_curve.html").read_text().lower()
     else:
         assert "roc" not in report
         assert not (tmp_path / "roc_curve.html").exists()

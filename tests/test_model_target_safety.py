@@ -85,5 +85,5 @@ def test_numeric_stage_zero_remains_known_in_direct_cohort_summary():
     rows = ([{"aki_stage": 0, "x": index} for index in range(5)]
             + [{"aki_stage": 1, "x": index + 5} for index in range(5)])
     summary = summarize_cohort(rows, ["x"])
-    assert summary["aki_stage"]["known_label_patients"] is None
+    assert summary["aki_stage"]["known_label_patients"] == 10
     assert [group["label"] for group in summary["aki_stage"]["groups"]] == [0, 1]

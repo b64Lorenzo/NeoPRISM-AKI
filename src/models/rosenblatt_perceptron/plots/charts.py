@@ -1,9 +1,6 @@
 """Optional matplotlib diagnostics; CSV/JSON remain available without matplotlib."""
 import csv
-from numbers import Integral
 from pathlib import Path
-
-from src.utils.privacy import MINIMUM_PUBLIC_COUNT
 
 
 def _mpl():
@@ -42,43 +39,12 @@ def save_training_plots(history, output):
         paths.append(str(output/name))
     return paths
 
-def _validation_metrics_suppressed(metrics):
-    """Fail closed when binary confusion counts are missing, malformed or small."""
-    if metrics.get('privacy_suppressed'):
-        return True
-    matrix=metrics.get('confusion_matrix')
-    if (not isinstance(matrix,(list,tuple)) or len(matrix)!=2
-            or any(not isinstance(row,(list,tuple)) or len(row)!=2 for row in matrix)):
-        return True
-    return any(
-        isinstance(count,bool) or not isinstance(count,Integral)
-        or count < MINIMUM_PUBLIC_COUNT
-        for row in matrix for count in row
-    )
-
-
 def save_validation_plots(y_true,scores,metrics,output):
     """Write optional binary ROC/precision-recall and classification-metric PNGs from
     signed truth and raw scores; return image paths or an empty list without
     matplotlib.
     """
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
-    if _validation_metrics_suppressed(metrics):
-        names=('roc_curve.png','precision_recall_curve.png','classification_metrics.png')
-        for name in names:
-            (output/name).unlink(missing_ok=True)
-        plt=_mpl()
-        if plt is None:return []
-        paths=[]
-        for name in names:
-            fig,ax=plt.subplots(figsize=(6,4))
-            ax.axis('off')
-            ax.text(.5,.5,'Counts suppressed\nSmall-cell privacy threshold',
-                    ha='center',va='center',wrap=True)
-            ax.set_title('Validation report suppressed')
-            fig.tight_layout();fig.savefig(output/name,dpi=160);plt.close(fig)
-            paths.append(str(output/name))
-        return paths
     plt=_mpl()
     if plt is None:return []
     paths=[]

@@ -92,7 +92,7 @@ def load_config(path: str | Path) -> InputConfig:
         postoperative_mode=mode,
     )
     if source != 'external':
-        clinical.validate()
+        clinical.validate(require_window=kind != 'binary')
     if clinical.creatinine_parameter_id and f'postoperative/{clinical.creatinine_parameter_id}' in features:
         raise ValueError('postoperative AKI creatinine cannot be a predictor because it defines the outcome')
     if any(feature.startswith('postoperative/') for feature in features):

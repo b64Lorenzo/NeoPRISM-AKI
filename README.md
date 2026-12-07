@@ -39,6 +39,6 @@ uv run python -m pytest -q tests src/models/rosenblatt_perceptron/tests src/test
 - Models support `aki_label`, `mortality_label`, `favourable_label` and `aki_stage`. Choose only prediction-time-available predictors. Guards reject recognized outcome/assessment names and `postoperative/` columns, but are name-based; custom aliases or arbitrary outcome/follow-up metadata may pass. Timestamps alone do not establish result availability.
 - MLP, logistic and hard multi-output training use **real local Ray tasks**; saved-artifact inference does not import/start Ray. [Rosenblatt](docs/rosenblatt-perceptron.md) preserves the pinned course algorithm.
 - Perceptron scores are not probabilities. Softmax probabilities are not calibrated clinical risks. External validation, protocol review and repeated-patient study design remain necessary.
-- CSVs, dashboards, split IDs, console captures and Ray temporary data are sensitive. Aggregate suppression is not de-identification.
+- CSVs, dashboards, split IDs, console captures and Ray temporary data are sensitive. Aggregate summaries include exact small counts and are not de-identification.
 
 [Documentation index](docs/README.md) · [Code map](docs/code-structure.md) · [Release guide](docs/release-process.md) · [Attribution](THIRD_PARTY_NOTICES.md)

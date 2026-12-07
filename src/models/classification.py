@@ -29,7 +29,6 @@ from src.models.rosenblatt_perceptron.execution.predict import (
 from src.models.rosenblatt_perceptron.ovr import train_one_vs_rest
 from src.models.rosenblatt_perceptron.plots.charts import save_training_plots
 from src.models.rosenblatt_perceptron.validation.report import save_report
-from src.utils.privacy import suppress_small_count_group
 
 MODEL_TYPES = (
     "rosenblatt_perceptron",
@@ -409,34 +408,20 @@ def fit(
             model.predict_proba(xv) if probabilistic else model.decision_function(xv)
         )
         predictions = model.predict(xv)
-    split_count_fields = (
-        "training_patients",
-        "validation_patients",
-        "excluded_evidence",
-        "excluded_unlabeled",
-    )
-    raw_split_counts = {
+    split_counts = {
         "training_patients": len(training),
         "validation_patients": len(validation),
         "excluded_evidence": excluded_evidence,
         "excluded_unlabeled": excluded_unlabeled,
     }
-    public_split_counts = dict(
-        zip(
-            split_count_fields,
-            suppress_small_count_group(tuple(raw_split_counts.values())),
-        )
-    )
     stats.update(
         {
             "train_fraction": train_fraction,
             "seed": seed,
-            **public_split_counts,
+            **split_counts,
             "evidence_filter": evidence_filter,
         }
     )
-    if public_split_counts["training_patients"] is None:
-        stats["count_suppression_reason"] = "small_or_complementary_split_cell"
     artifact.update(
         target_column=target_column,
         target_semantics=target_semantics(target_column),
@@ -514,8 +499,8 @@ def fit(
             {
                 "training_patient_ids": [row["patient_id"] for row in training],
                 "validation_patient_ids": ids,
-                "excluded_evidence": public_split_counts["excluded_evidence"],
-                "excluded_unlabeled": public_split_counts["excluded_unlabeled"],
+                "excluded_evidence": split_counts["excluded_evidence"],
+                "excluded_unlabeled": split_counts["excluded_unlabeled"],
                 "evidence_filter": evidence_filter,
             },
             indent=2,

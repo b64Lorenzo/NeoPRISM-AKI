@@ -21,11 +21,11 @@ def test_shared_training_preserves_rosenblatt_artifact_and_reports(tmp_path):
         features=["preoperative/x"],
         epochs=40,
     )
-    assert result["training"]["excluded_unlabeled"] is None
+    assert result["training"]["excluded_unlabeled"] == 1
     assert result["metrics"]["labels"] == [-1, 1]
     assert (output / "validation/confusion_matrix.html").is_file()
     assert result["metrics"]["roc"]["score_kind"] == "decision_score"
-    assert result["metrics"]["privacy_suppressed"] is True
+    assert "privacy_suppressed" not in result["metrics"]
     assert (output / "validation/roc_curve.html").is_file()
     assert (output / "cohort_summary.json").is_file()
     assert (
@@ -59,9 +59,9 @@ def test_rosenblatt_supports_multiclass_stage_roc_and_prediction(tmp_path):
     assert result["metrics"]["labels"] == [0, 1, 2, 3]
     assert roc["average"] == "macro_ovr"
     assert roc["score_kind"] == "decision_score"
-    assert roc["suppressed"] is True
-    assert roc["per_class"] == []
-    assert "suppressed" in (
+    assert "suppressed" not in roc
+    assert roc["macro_auc"] is not None
+    assert "auc" in (
         output / "validation/roc_curve.html"
     ).read_text(encoding="utf-8").lower()
 
@@ -144,21 +144,26 @@ def test_probabilistic_models_train_save_and_predict_without_truth(
         epochs=80,
         batch_size=5,
     )
-    assert result["training"]["excluded_unlabeled"] is None
+    assert result["training"]["excluded_unlabeled"] == 1
     assert result["metrics"]["labels"] == labels
     assert result["metrics"]["roc"]["score_kind"] == "probability"
     assert result["metrics"]["roc"]["average"] == (
         "binary" if target_column == "aki_label" else "macro_ovr"
     )
-    assert result["metrics"]["privacy_suppressed"] is True
-    assert result["metrics"]["roc"]["suppressed"] is True
+    assert "privacy_suppressed" not in result["metrics"]
+    assert "suppressed" not in result["metrics"]["roc"]
     assert (output / "validation/roc_curve.html").is_file()
     assert json.loads((output / "cohort_summary.json").read_text())["scope"] == (
         "all_matrix_rows_before_evidence_filter_and_model_split"
     )
-    assert result["metrics"]["confusion_matrix"] == [
-        [None] * len(labels) for _ in labels
-    ]
+    assert all(
+        isinstance(value, int)
+        for row in result["metrics"]["confusion_matrix"]
+        for value in row
+    )
+    assert sum(map(sum, result["metrics"]["confusion_matrix"])) == sum(
+        item["support"] for item in result["metrics"]["per_class"]
+    )
     assert (output / "history.csv").is_file()
     assert (output / "training.html").is_file()
     artifact_bytes = (output / "model.json").read_bytes()
@@ -213,10 +218,10 @@ def test_multi_output_binary_report_uses_validation_decision_scores(tmp_path):
     assert roc["positive_label"] == 1
     assert (output / "validation/roc_curve.html").is_file()
     html = (output / "validation/roc_curve.html").read_text(encoding="utf-8").lower()
-    assert "suppressed" in html
+    assert "auc" in html and "suppressed" not in html
 
 
-def test_small_classifier_split_suppresses_counts_in_persisted_and_returned_outputs(
+def test_small_classifier_split_reports_exact_counts_and_metrics(
     tmp_path,
 ):
     from src.models.classification import fit
@@ -248,44 +253,38 @@ def test_small_classifier_split_suppresses_counts_in_persisted_and_returned_outp
         "excluded_evidence",
         "excluded_unlabeled",
     )
-    assert all(result["training"][field] is None for field in count_fields)
+    expected_counts = {
+        "training_patients": 2,
+        "validation_patients": 2,
+        "excluded_evidence": 0,
+        "excluded_unlabeled": 0,
+    }
+    assert {field: result["training"][field] for field in count_fields} == expected_counts
     artifact = json.loads((output / "model.json").read_text(encoding="utf-8"))
-    assert all(artifact["training"][field] is None for field in count_fields)
+    assert {field: artifact["training"][field] for field in count_fields} == expected_counts
     split = json.loads((output / "split.json").read_text(encoding="utf-8"))
-    assert split["excluded_evidence"] is None
-    assert split["excluded_unlabeled"] is None
+    assert split["excluded_evidence"] == 0
+    assert split["excluded_unlabeled"] == 0
 
     metrics = result["metrics"]
-    assert metrics["privacy_suppressed"] is True
-    assert metrics["confusion_matrix"] == [[None, None], [None, None]]
-    assert all(item["support"] is None for item in metrics["per_class"])
-    assert all(item["precision"] is None and item["recall"] is None
-               and item["f1"] is None for item in metrics["per_class"])
-    assert all(metrics[key] is None for key in (
-        "accuracy", "macro_precision", "macro_recall", "macro_f1",
-        "balanced_accuracy", "tn", "fp", "fn", "tp",
-        "support_no_aki", "support_aki", "precision_aki",
-        "recall_aki_sensitivity", "specificity", "f1_aki",
-        "negative_predictive_value", "roc_auc",
-    ))
-    assert metrics["roc"]["suppressed"] is True
-    assert metrics["roc"]["per_class"] == []
+    assert "privacy_suppressed" not in metrics
+    assert sum(map(sum, metrics["confusion_matrix"])) == 2
+    assert sum(item["support"] for item in metrics["per_class"]) == 2
+    assert metrics["accuracy"] is not None
+    assert metrics["roc"]["macro_auc"] is not None
 
     persisted_metrics = json.loads(
         (output / "validation/metrics.json").read_text(encoding="utf-8")
     )
-    assert persisted_metrics["confusion_matrix"] == [[None, None], [None, None]]
-    assert persisted_metrics["privacy_suppressed"] is True
+    assert sum(map(sum, persisted_metrics["confusion_matrix"])) == 2
+    assert "privacy_suppressed" not in persisted_metrics
     with (output / "validation/confusion_matrix.csv").open(
         newline="", encoding="utf-8"
     ) as stream:
         table = list(csv.reader(stream))
-    assert table[1][1:] == ["SUPPRESSED", "SUPPRESSED"]
-    assert table[2][1:] == ["SUPPRESSED", "SUPPRESSED"]
-    assert "suppressed" in (
-        output / "validation/confusion_matrix.html"
-    ).read_text(encoding="utf-8").lower()
-    assert "suppressed" in (
+    assert sum(int(value) for row in table[1:] for value in row[1:]) == 2
+    assert (output / "validation/confusion_matrix.html").is_file()
+    assert "auc" in (
         output / "validation/roc_curve.html"
     ).read_text(encoding="utf-8").lower()
     assert (output / "validation/confusion_matrix.png").is_file()
