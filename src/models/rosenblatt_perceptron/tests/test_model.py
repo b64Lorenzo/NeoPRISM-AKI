@@ -33,7 +33,11 @@ def test_pipeline_and_novel_inference(tmp_path):
     assert (out/'validation'/'confusion_matrix.html').is_file()
     with (out/'validation'/'confusion_matrix.csv').open(newline='') as stream:
         confusion = list(csv.reader(stream))
-    assert confusion[0] == ['true/predicted', 'No AKI (-1)', 'AKI (+1)']
+    artifact = json.loads((out/'model.json').read_text())
+    assert confusion[0] == [
+        'true/predicted',
+        *artifact['target_semantics']['labels'].values(),
+    ]
     assert sum(int(value) for row in confusion[1:] for value in row[1:]) == len(ids['validation_patient_ids'])
     novel=tmp_path/'novel.csv'
     with novel.open('w',newline='') as f:
