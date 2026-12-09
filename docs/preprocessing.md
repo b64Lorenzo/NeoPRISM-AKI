@@ -110,10 +110,15 @@ Blank time means **untimed**, not zero. `value_origin` distinguishes observation
 | `operation_mode = combined` (default) | `views/combined/`; before-first-operation history and selected operation intervals |
 | `operation_mode = independent` | `views/operations/operation_NNN/`; one indexed operation per view |
 | `postoperative_mode = last` (default) | Final-operation postoperative selection |
+| `postoperative_mode = first` | Requires `operation_mode = independent`; authoritative operation-1 view for first-operation-only inputs |
 | `postoperative_mode = each` | Preserve matching episode selections; input building also needs independent operation views |
 | `postoperative_mode = combined` | Combine selected postoperative evidence; not the final-operation endpoint |
 
 Canonical evidence remains separate from view selection. Independent views repeat the same people; they are not independent patients. A union of operation intervals excludes intervening gaps and is not a continuous longitudinal course.
+
+For a first-operation study, use [`parameters.first.example.ini`](../config/parameters.first.example.ini) with the matching [first input-builder template](inputs-and-outcomes.md#first-operation-only-study). The new template uses **placeholder** fields/markers, not verified clinical mappings. `views/operations/operation_001/` selects operation 1; canonical phase files and the all-operation index remain available for outcome audit. The builder refuses stale/missing selection metadata and does not substitute canonical pooled predictors. Re-extract after changing the mode.
+
+For per-operation studies, [`parameters.each.example.ini`](../config/parameters.each.example.ini) sets `independent`/`each`. The input-builder INI must match. A [baseline lookback](inputs-and-outcomes.md#reference-lookback-is-not-phase-reassignment) changes reference eligibility only: a prior postoperative observation keeps its original phase and operation ID, even when explicitly allowed as a later operation's reference. Admission bounds/status are exported to `operations.csv`; unverified bounds do not become verified through view selection or lookback.
 
 `views/.generated-views.json` records generated paths and SHA-256 digests. Edited/unrecorded files, collisions, symlinks and path escapes fail preflight; cleanup removes only recorded unchanged outputs. For unmarked legacy views, move the old directory aside or choose a fresh destination, regenerate, compare, then retire only safe files. Ownership is not a cross-process lock or whole-output transaction; I/O failures may leave partial output. Keep manual analyses outside `views/`.
 

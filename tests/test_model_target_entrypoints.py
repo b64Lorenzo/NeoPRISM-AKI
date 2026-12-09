@@ -105,6 +105,46 @@ def test_actual_cli_and_xml_train_and_predict_new_targets(tmp_path, prefix, targ
     assert not any("aki" in key for key in metrics)
 
 
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_actual_cli_and_xml_train_and_predict_observed_stage(tmp_path, prefix):
+    target = "aki_observed_stage"
+    matrix = tmp_path / "matrix.csv"
+    write_outcome_matrix(matrix)
+    cli_output = tmp_path / "cli"
+    _run(
+        f"{prefix}-train", "--input", matrix, "--output", cli_output,
+        "--target-column", target, "--features", "preoperative/x",
+        "--max-epochs", "2", "--seed", "7",
+    )
+    path = write_pipeline(tmp_path / "pipeline.xml", PREFIXES[prefix], target)
+    _run("pipeline", "--config", path)
+    cli_artifact = json.loads((cli_output / "model.json").read_text(encoding="utf8"))
+    xml_artifact = json.loads((tmp_path / "xml/model.json").read_text(encoding="utf8"))
+    assert cli_artifact["target_column"] == xml_artifact["target_column"] == target
+    assert cli_artifact["target_semantics"] == xml_artifact["target_semantics"]
+    assert cli_artifact["transformer"]["features"] == xml_artifact["transformer"]["features"] == [
+        "preoperative/x"
+    ]
+    assert cli_artifact["training"]["target_class_coverage"] == "complete"
+    assert set(map(int, cli_artifact["training"]["class_support"]["validation"])) == {0, 1, 2, 3}
+    novel = tmp_path / "novel.csv"
+    novel.write_text("patient_id,preoperative/x\nnew_synthetic,3\n", encoding="utf8")
+    destination = tmp_path / "prediction.csv"
+    _run(
+        f"{prefix}-predict", "--model", cli_output / "model.json", "--input", novel,
+        "--output", destination,
+    )
+    with destination.open(newline="", encoding="utf8") as stream:
+        predictions = list(csv.DictReader(stream))
+    assert len(predictions) == 1
+    assert predictions[0]["patient_id"] == "new_synthetic"
+    assert int(predictions[0]["predicted_label"]) in (0, 1, 2, 3)
+    assert not {"true_label", *TARGET_CLASSES} & predictions[0].keys()
+    assert json.loads((cli_output / "validation/metrics.json").read_text(encoding="utf8"))["roc"][
+        "undefined_labels"
+    ] == []
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_artifact_inference_in_fresh_process_never_imports_ray(tmp_path, kind):
     target = "aki_stage" if kind == "multiclass_rosenblatt_perceptron" else "favourable_label"

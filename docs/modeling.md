@@ -13,7 +13,9 @@ Start with a reviewed matrix, explicit target and prediction-time feature list. 
 | `logistic` | Regularized full K-class softmax, including K=2 | Class probabilities; one real local Ray task |
 | `mlp` | Configurable hidden widths/activations; softmax classification | Class probabilities; one real local Ray task |
 
-All four support `aki_label`, `mortality_label`, `favourable_label` (`-1/+1`) and `aki_stage` (`0..3`). Default target: `aki_label`. `+1` is adverse for AKI/mortality but **favourable** for `favourable_label`. The three shared classifiers learn only observed training classes; Rosenblatt stage fitting uses the fixed four-class one-vs-rest order. Saved class order controls output columns.
+All four support `aki_label`, `mortality_label`, `favourable_label` (`-1/+1`), `aki_stage` and `aki_observed_stage` (`0..3`). Default target: `aki_label`. `+1` is adverse for AKI/mortality but **favourable** for `favourable_label`. The three shared classifiers learn only observed training classes; Rosenblatt stage fitting uses the fixed four-class one-vs-rest order. Saved class order controls output columns.
+
+`aki_observed_stage` means **provisional observed severity**, not a clinically ascertained maximum. `aki_stage` retains strict/external maximum-stage semantics, including the existing automatic stage-3 ceiling exception. Choose the [input assessment policy](inputs-and-outcomes.md#provisional-versus-strict-assessment) before training; selecting a model target does not derive/review labels. Never switch semantics by relabeling an old artifact.
 
 ## Train, then predict from the artifact
 
@@ -24,7 +26,7 @@ uv run python -m src.cli mlp-train --config config/models.example.ini --input pa
 uv run python -m src.cli mlp-predict --model path/to/model/model.json --input path/to/unlabeled.csv --output path/to/predictions.csv
 ```
 
-Use the corresponding `logistic-`, `multioutput-` or `rosenblatt-` commands for another family. Omit the model INI for Rosenblatt; it has its own course-constrained settings. Use `--target-column aki_stage` to select the ordinal target.
+Use the corresponding `logistic-`, `multioutput-` or `rosenblatt-` commands for another family. Omit the model INI for Rosenblatt; it has its own course-constrained settings. Use `--target-column aki_observed_stage` for a regenerated provisional ordinal matrix, or `--target-column aki_stage` for the distinct maximum-stage target.
 
 ```mermaid
 sequenceDiagram
@@ -46,6 +48,7 @@ sequenceDiagram
 - Matrix headers and nonempty patient IDs must be unique. Do not concatenate repeated operation rows into a matrix as if they were independent people.
 - Evidence filtering happens before splitting. Unknowns are excluded for the **selected target**, not globally across targets.
 - A stratified holdout requires at least two observed classes and at least two patients in each observed class. Seed controls split/order, not clinical representativeness.
+- A present class with only one patient is an error, not permission to drop/merge it or use an unstratified split; the diagnostic includes actual `class_counts`. An absent ordinal class can leave partial target coverage when the remaining observed classes satisfy the guard. This is **not complete four-class evaluation**.
 - Numeric training values determine median imputation, mean and population standard deviation (`scale=1` if zero). A missing indicator is appended.
 - Categorical features use sorted training vocabularies and a missing indicator. Unseen categories activate no known category. A fully missing training feature fails.
 - Transforms are frozen in the artifact; inference does not refit them. Leakage guards are name-based; custom aliases and result-time availability still need human review.
@@ -117,6 +120,12 @@ Workers receive arrays/settings, not source paths or patient IDs, but arrays, ob
 | Prediction CSV | Patient IDs and outputs; sensitive |
 
 HTML reports are self-contained; Matplotlib adds PNGs. Binary precision-recall plots require both classes. ROC uses continuous scores, **not hard predictions**. Stage macro AUROC averages defined one-vs-rest curves only and identifies undefined classes; `null` means undefined, not zero. Rosenblatt has [additional convergence diagnostics](rosenblatt-perceptron.md#training-diagnostics).
+
+For ordinal experiments, inspect `model.json` → `training` and `split.json`: `class_support` counts every declared class in `all_labeled`, `training` and `validation`; `target_class_coverage` is `complete` or `partial`, and `missing_target_classes` lists absent classes. Complete coverage means classes were present, not that sample sizes are adequate. Review per-class support and undefined ROC classes before quoting a macro score. Rare severe classes are never silently dropped or merged.
+
+Artifacts and validation metrics preserve the exact `target_column` and `target_semantics`. Where matrix assessment metadata exists, `model.json` also carries assessment/provenance under `research_metadata`; it does not adjudicate or repair the input. Saved inference preserves the observed-stage target, class order and frozen transform, including Rosenblatt's multiclass loader. Do not mix predictions from `aki_observed_stage` and `aki_stage` as if they were the same endpoint.
+
+Collected assessment metadata, like `cohort_summary.json`, describes the original matrix **before** evidence filtering and the target-specific split. It is not proof that every retained policy/provenance value applies to the final fitted cohort. Rosenblatt's fixed four-head extension can predict a class absent from training; the three other learners use their observed training-class subset.
 
 Small cells are not suppressed. Perceptron scores are not probabilities; softmax probabilities are not calibrated clinical risks. One split establishes neither generalization nor calibration, clinical utility or external validity.
 

@@ -11,7 +11,9 @@ from src.preprocessing.inputsModel.clinical_labels import (
 )
 from src.preprocessing.inputsModel.outcomes import EpisodeEvidence
 
-OPTIONS = ClinicalLabelConfig('renal_marker', 'mg/dL', 'preoperative_last', 1, 'neonatal_2017')
+OPTIONS = ClinicalLabelConfig(
+    'renal_marker', 'mg/dL', 'preoperative_last', 1, 'neonatal_2017', assessment='strict'
+)
 
 
 def write_case(root, pre=(-30, 1), post=((90, 2),), *, cap='', unit='mg/dL'):

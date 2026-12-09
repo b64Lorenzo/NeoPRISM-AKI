@@ -51,6 +51,7 @@ FALSE_VALUES = {"false", "no", "0", "n"}
 OPERATION_METADATA_FIELDS = [
     "operation_start_minutes", "operation_end_minutes", "postoperative_end_minutes",
     "preoperative_start_minutes", "postoperative_transition_minutes", "transition_status",
+    "admission_start_minutes", "admission_end_minutes", "admission_status",
 ]
 
 
@@ -349,6 +350,9 @@ def _operation_metadata(operation: Operation | None, timeline: Timeline) -> dict
             for column, attribute in zip(OPERATION_METADATA_FIELDS, attributes)
         },
         "transition_status": operation.transition_status if operation is not None else "unverified",
+        "admission_start_minutes": _elapsed_minutes(timeline.admission_start, timeline.time_origin),
+        "admission_end_minutes": _elapsed_minutes(timeline.admission_end, timeline.time_origin),
+        "admission_status": timeline.admission_status,
     }
 
 
@@ -370,9 +374,10 @@ def _view_roots(
         else set()
     )
     if config.operation_mode == "independent":
+        selected_ids = {1} if config.postoperative_mode == "first" else current_operation_ids
         return [
             (operation_id, operation_root / f"operation_{operation_id:03d}")
-            for operation_id in sorted(current_operation_ids)
+            for operation_id in sorted(current_operation_ids & selected_ids)
         ]
     return [(None, views_root / "combined")]
 
@@ -500,7 +505,7 @@ def _write_views(output, patient_results, config, view_roots, prepared_rows) -> 
         _write_table(
             summary_path,
             [
-                "patient_id", "time_origin_kind", "admission_status", "operation_count",
+                "patient_id", "time_origin_kind", "operation_count",
                 "original_operation_count", "selected_operation_id", "operation_mode",
                 "postoperative_mode", *OPERATION_METADATA_FIELDS,
                 "preoperative_rows", "intraoperative_rows",
@@ -865,7 +870,6 @@ def extract_parameters(
             "patient_id",
             "source_files",
             "time_origin_kind",
-            "admission_status",
             "operation_count",
             "operation_mode",
             "postoperative_mode",

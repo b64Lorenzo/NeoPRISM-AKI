@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from src.preprocessing.inputsModel.builder import build
+from src.preprocessing.inputsModel.builder import TARGET_FIELDS, build
 from src.preprocessing.inputsModel.config import load_config
 from src.preprocessing.inputsModel.labels import parse_label
 
@@ -97,13 +97,7 @@ column = aki_label
     assert rows[1]['aki_label']==''
     assert rows[0]['aki_evidence']=='scr'
     assert rows[1]['aki_evidence']=='unknown'
-    assert list(rows[0])==[
-        'patient_id','preoperative/age','preoperative/sex',
-        'B_i','D_i','G_i','aki_label','mortality_label','favourable_label','aki_stage',
-        'aki_status','aki_reason','aki_stage_status','aki_stage_reason',
-        'mortality_status','mortality_reason','favourable_status','favourable_reason',
-        'label_status','label_reason','aki_evidence',
-    ]
+    assert list(rows[0]) == ['patient_id', 'preoperative/age', 'preoperative/sex', *TARGET_FIELDS]
     Path(result['input_file']).unlink()
     result2=build(config,require_labels=False)
     assert result2['patients'] == 2

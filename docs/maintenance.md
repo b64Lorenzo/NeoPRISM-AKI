@@ -57,6 +57,8 @@ This **disabled** snippet is intended for a file in `config/`:
 
 There is no XML cwd/environment/tilde expansion. Referenced INIs retain their own rules; moving a config file can therefore change its relative-path root.
 
+First-operation selection requires matching extraction/input-builder INIs, not an XML-only switch. Point extraction at [`parameters.first.example.ini`](../config/parameters.first.example.ini) and the builder at a reviewed provisional/strict first template; connect their placeholder paths explicitly. For exploratory ordinal models, `<targetColumn>aki_observed_stage</targetColumn>` selects the observed target, not strict `aki_stage`. Keep all `run` flags false until the complete configuration is reviewed; no clinical INI is a documentation smoke test.
+
 All XML structure/options validate before execution, including disabled entries, but disabled references are **not opened**. Enabled model INIs preflight before preprocessing; clinical-stage INIs are loaded when their stages run. Matrix existence is checked just before each model. Failure stops later work while earlier outputs remain: this is sequential, not transactional or sandboxed.
 
 XML input is bounded (default 1 MiB), rejects DTDs and processing instructions, and does not fetch schemas or XInclude. [`pipeline.xsd`](../config/pipeline.xsd) is an editor aid, not a runtime dependency. Rosenblatt XML accepts `epochs`, `threshold`, `clamped`, with no learning-rate override. Other families use the [model INI/Ray contract](modeling.md#configuration-ownership-and-precedence).
@@ -116,6 +118,14 @@ uv build
 The wheel includes runtime `src.*`, excluding tests, example configurations and clinical data. **GitHub source archives** retain the repository guides/examples; the Python build sdist is not a full repository bundle. Test a wheel from outside the checkout so an editable install cannot mask missing files.
 
 For documentation changes, verify every local path/heading fragment, table, Mermaid block and documented CLI argument against the parser. Run only pure numerical or explicitly synthetic examples. Reproduce the [Rosenblatt figure](rosenblatt-perceptron.md#a-graph-from-the-real-kernel) and inspect the resulting SVG; diagrams illustrate software contracts, not patient findings. Recheck archive links after packaging.
+
+### v0.10.0 migration and review
+
+- `labels.assessment` is independent of `kind` and defaults to `provisional`. Earlier creatinine-derived ordinal workflows need explicit `assessment = strict`, a renal window and genuine reviewed `outcomes.evidence_csv` to preserve strict ascertainment. External adjudicated labels are not reinterpreted.
+- Experimental provisional values stored under `aki_stage` are not clinical maximum-stage datasets. [Regenerate matrices and retrain artifacts](inputs-and-outcomes.md#migrating-earlier-experiments) using `aki_observed_stage`; never patch a saved target name to suggest equivalent evidence.
+- Re-extract first-mode views with `independent`/`first`; validate operation-1 feature/outcome/cohort alignment, stale-view rejection, unknown first outcomes and no later-operation fallback. Lookback must preserve original phase/operation ownership and admission/reference provenance. Previous-postoperative references remain explicit opt-in.
+- Parse all five new [study templates](inputs-and-outcomes.md#build-and-configuration-ownership) with the actual candidate loaders. Then exercise synthetic extraction/build and model train/save/load/predict paths, including partial/rare classes, guarded audit columns and unlabeled inference. Parser success alone verifies none of those end-to-end behaviors.
+- Before release/tagging, give Lorenzo the changed paths, implementation decisions, **actual** final-candidate test results and remaining limitations for review. Do not treat a documentation helper's patch or source inspection as approval or full runtime verification. Keep patient-level data, local configurations and generated study outputs out of the release.
 
 ## Versioning and releases
 

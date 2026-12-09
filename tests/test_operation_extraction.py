@@ -216,6 +216,42 @@ def test_event_matching_multiple_boundary_roles_is_rejected(tmp_path):
         extract_parameters([source], tmp_path / 'extracted', tmp_path / 'parameters.ini')
 
 
+def test_exported_operation_metadata_preserves_verified_admission_bounds():
+    from src.preprocessing.parameters.extractor import _operation_metadata
+    from src.preprocessing.parameters.timeline import build_timeline
+
+    timeline = build_timeline([{
+        'admission_start': [-600], 'admission_end': [12000],
+        'operation_start': [0], 'operation_end': [3600],
+    }])
+
+    metadata = _operation_metadata(timeline.operations[0], timeline)
+
+    assert metadata['admission_start_minutes'] == '-10'
+    assert metadata['admission_end_minutes'] == '200'
+    assert metadata['admission_status'] == 'verified'
+
+
+def test_first_postoperative_mode_preserves_canonical_rows_and_selects_operation_one_view(tmp_path):
+    output = tmp_path / 'extracted'
+    config_path = parameter_config(tmp_path / 'parameters.ini', '''operation_mode = independent
+postoperative_mode = first''')
+
+    config = load_config(config_path)
+    extract_parameters(two_operations(tmp_path), output, config_path)
+
+    assert config.postoperative_mode == 'first'
+    assert [row['value'] for row in table(output / 'postoperative/ref_synthetic.csv')
+            if row['parameter_id'] == 'reading'] == ['30', '31', '50']
+    first = output / 'views/operations/operation_001'
+    assert [row['value'] for row in table(first / 'postoperative/ref_synthetic.csv')
+            if row['parameter_id'] == 'reading'] == ['30', '31']
+    summary = table(first / 'summary.csv')[0]
+    assert summary['operation_count'] == '1'
+    assert summary['original_operation_count'] == '2'
+    assert summary['selected_operation_id'] == '1'
+
+
 def test_independent_views_use_only_indexed_local_preop_and_select_one_operation(tmp_path):
     output = tmp_path / 'extracted'
     extract_parameters(

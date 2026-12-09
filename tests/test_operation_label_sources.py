@@ -42,6 +42,87 @@ def write_external(path, rows, header='patient_id,operation_id,aki_label'):
     path.write_text(header + '\n' + '\n'.join(rows) + '\n', encoding='utf8')
 
 
+def test_first_mode_rejects_patient_only_external_label(tmp_path):
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,+1'], header='patient_id,aki_label')
+
+    with pytest.raises(ValueError, match='first.*operation_id'):
+        resolve_labels(
+            tmp_path, ['p1'], LabelSettings(
+                source='external', csv_path=external,
+                clinical=ClinicalLabelConfig(postoperative_mode='first'),
+            ),
+        )
+
+
+
+@pytest.mark.parametrize('source', ['external_override', 'consensus'])
+def test_automatic_observed_stage_keeps_separate_provenance_across_source_merging(
+    tmp_path, monkeypatch, source
+):
+    from src.preprocessing.inputsModel import label_strategy
+
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1,1', 'p1,2,0'])
+    monkeypatch.setattr(label_strategy, 'derive_labels', lambda *_, **__: {
+        'p1': {
+            'operations': {
+                1: {
+                    'operation_id': 1, 'stage': None, 'binary_label': 1,
+                    'aki_observed_stage': 2, 'highest_observed_stage': 2,
+                    'aki_observed_stage_status': 'determined',
+                    'aki_observed_stage_reason': 'provisional_creatinine_observed_stage',
+                },
+                2: {
+                    'operation_id': 2, 'stage': None, 'binary_label': -1,
+                    'aki_observed_stage': 0, 'highest_observed_stage': 0,
+                    'aki_observed_stage_status': 'determined',
+                    'aki_observed_stage_reason': 'provisional_creatinine_observed_stage',
+                },
+            },
+        },
+    })
+
+    result = resolve_labels(
+        tmp_path, ['p1'], LabelSettings(
+            source=source, csv_path=external, kind='kdigo_stage',
+            clinical=ClinicalLabelConfig(postoperative_mode='first', assessment='provisional'),
+        ),
+    )['p1']
+    operation = result['operations'][1]
+
+    assert operation['stage'] == 1
+    assert operation['automatic_aki_observed_stage'] == 2
+    assert operation['assessment'] == 'provisional'
+    assert operation['assessment_provenance'] == 'creatinine_provisional_component'
+    if source == 'external_override':
+        assert operation['aki_observed_stage'] == 2
+        assert operation['aki_observed_stage_status'] == 'determined'
+    else:
+        assert operation['aki_observed_stage'] is None
+        assert operation['aki_observed_stage_status'] == 'suppressed_discordant_consensus'
+        assert operation['aki_observed_stage_reason'] == 'discordant_external_stage'
+
+
+def test_external_adjudication_marks_creatinine_assessment_not_applicable(tmp_path):
+    write_operations(tmp_path)
+    external = tmp_path / 'adjudications.csv'
+    write_external(external, ['p1,1,1', 'p1,2,0'])
+
+    result = resolve_labels(
+        tmp_path, ['p1'], LabelSettings(
+            source='external', csv_path=external, kind='kdigo_stage',
+            clinical=ClinicalLabelConfig(postoperative_mode='first'),
+        ),
+    )['p1']
+
+    assert result['assessment'] == 'not_applicable'
+    assert result['assessment_provenance'] == 'external_adjudication'
+    assert result['aki_observed_stage'] is None
+
+
 def test_operation_keyed_stages_are_selected_after_independent_adjudication(tmp_path):
     write_operations(tmp_path)
     external = tmp_path / 'adjudications.csv'
@@ -211,7 +292,8 @@ def test_combined_override_aggregates_binary_coverage_separately_from_stage(
                 1: {'operation_id': 1, 'stage': None, 'binary_label': None,
                     'status': 'unknown', 'reason': 'no_clinical_label'},
                 2: {'operation_id': 2, 'stage': 0, 'binary_label': -1,
-                    'status': 'determined', 'reason': 'creatinine_only'},
+                    'status': 'determined', 'reason': 'creatinine_only',
+                    'highest_observed_stage': 0},
             },
         },
     })

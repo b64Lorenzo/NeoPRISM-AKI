@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from statistics import mean, median
 
+from src.models.contracts import RESEARCH_AUDIT_COLUMNS
 from src.preprocessing.inputsModel.config import InputConfig
 from src.preprocessing.inputsModel.label_strategy import resolve_labels
 from src.preprocessing.operation_metadata import load_operation_windows
@@ -31,20 +32,25 @@ def _aggregate(rows, kind, how):
     return (values[-1] if how=='patient_last' else values[0]) if values else ''
 
 
-TARGET_FIELDS = (
+TARGET_FIELDS = tuple(dict.fromkeys((
     'B_i', 'D_i', 'G_i', 'aki_label', 'mortality_label', 'favourable_label', 'aki_stage',
+    'aki_observed_stage', 'aki_observed_stage_status', 'aki_observed_stage_reason',
+    'assessment', 'assessment_provenance',
     'aki_status', 'aki_reason', 'aki_stage_status', 'aki_stage_reason',
     'mortality_status', 'mortality_reason', 'favourable_status', 'favourable_reason',
     'label_status', 'label_reason', 'aki_evidence',
-)
+    *RESEARCH_AUDIT_COLUMNS,
+)))
 EVIDENCE_FIELDS = (
     'termination', 'renal_followup_end_minutes', 'renal_negative_adequate',
     'renal_maximum_ascertained', 'verified_death_minutes',
     'survival_verified_through_minutes', 'outcome_evidence_provenance', 'mortality_window_hours',
 )
-SIDECAR_FIELDS = ('patient_id', 'operation_id', *TARGET_FIELDS, 'highest_observed_stage',
-                  'operation_count', 'assessed_operations', 'postoperative_mode', 'label_source',
-                  *EVIDENCE_FIELDS)
+SIDECAR_FIELDS = tuple(dict.fromkeys((
+    'patient_id', 'operation_id', *TARGET_FIELDS, 'highest_observed_stage',
+    *RESEARCH_AUDIT_COLUMNS, 'operation_count', 'assessed_operations',
+    'postoperative_mode', 'label_source', *EVIDENCE_FIELDS,
+)))
 
 
 def _reject_stale_patient_tables(
@@ -87,19 +93,77 @@ def _reject_stale_patient_tables(
         )
 
 
-def _target_columns(outcome, evidence='unknown'):
+def _target_columns(outcome, evidence='unknown', selected=None):
     """Serialize independently known targets, leaving each unknown value blank."""
+    selected = selected or {}
     result = {key: outcome.get(key) for key in TARGET_FIELDS}
+    for key in RESEARCH_AUDIT_COLUMNS:
+        value = selected.get(key) if key in {
+            'selected_operation_id', 'selected_for_analysis', 'selection_policy',
+            'selected_outcome_availability', 'selected_aki_observed_stage',
+            'all_operation_highest_observed_stage',
+        } else outcome.get(key)
+        if value is None:
+            value = selected.get(key)
+        result[key] = value
     result.update(label_status=outcome.get('status', 'unknown'),
                   label_reason=outcome.get('reason', 'no_label'), aki_evidence=evidence)
     return {key: '' if value is None else value for key, value in result.items()}
 
 
+def _outcome_availability(outcome):
+    """Report availability without treating an unknown target as a negative."""
+    targets = ('B_i', 'D_i', 'G_i', 'aki_label', 'mortality_label', 'favourable_label',
+               'stage', 'aki_stage', 'aki_observed_stage')
+    return 'available' if any(outcome.get(key) is not None for key in targets) else 'unknown'
+
+
+def _assessment_summary(settings):
+    """Describe label-policy provenance for the patient-matrix summary."""
+    if settings is None:
+        return {}
+    if settings.source == 'external':
+        assessment, provenance = 'not_applicable', 'external_adjudication'
+    elif settings.source in {'external_override', 'consensus'}:
+        assessment = settings.clinical.assessment
+        provenance = f'creatinine_{assessment}_component'
+    else:
+        assessment = settings.clinical.assessment
+        provenance = f'creatinine_{assessment}'
+    return {'assessment': assessment, 'assessment_provenance': provenance}
+
+
 def _sidecar_row(patient, operation_id, outcome, selected, source):
     """Keep every operation's targets and reviewed evidence keyed for audit."""
+    audit = {key: outcome.get(key) for key in RESEARCH_AUDIT_COLUMNS}
+    mode = selected.get('postoperative_mode')
+    selected_id = selected.get('selected_operation_id')
+    if mode == 'each':
+        selected_id = operation_id
+    audit.update(
+        selected_operation_id=selected_id,
+        selected_for_analysis=(
+            str(operation_id) == str(selected_id) if selected_id is not None
+            else mode in {'each', 'combined'}
+        ),
+        selection_policy=selected.get('selection_policy'),
+        selected_outcome_availability=(
+            _outcome_availability(outcome) if mode == 'each'
+            else selected.get('selected_outcome_availability')
+        ),
+        selected_aki_observed_stage=(
+            outcome.get('aki_observed_stage') if mode == 'each'
+            else selected.get('selected_aki_observed_stage', selected.get('aki_observed_stage'))
+        ),
+        all_operation_highest_observed_stage=selected.get('all_operation_highest_observed_stage'),
+        reference_timestamp_minutes=outcome.get('baseline_reference_timestamp_minutes'),
+        reference_operation_id=outcome.get('baseline_reference_operation_id'),
+        eligibility_reason=outcome.get('baseline_eligibility_reason'),
+    )
     return {'patient_id': patient, 'operation_id': operation_id,
-            **_target_columns(outcome, selected.get('aki_evidence', 'unknown')),
-            'highest_observed_stage': outcome.get('highest_observed_stage', outcome.get('stage')),
+            **_target_columns(outcome, selected.get('aki_evidence', 'unknown'), selected),
+            'highest_observed_stage': outcome.get('highest_observed_stage'),
+            **audit,
             'operation_count': selected.get('operation_count'),
             'assessed_operations': selected.get('assessed_operations'),
             'postoperative_mode': selected.get('postoperative_mode'), 'label_source': source,
@@ -111,6 +175,189 @@ def _operation_label_rows(labels, source):
     return [_sidecar_row(patient, operation_id, outcome, result, source)
             for patient, result in labels.items()
             for operation_id, outcome in sorted(result.get('operations', {}).items())]
+
+
+def _read_first_view_metadata(view, patients, root_windows, view_windows):
+    """Verify that operation_001 is a fresh, authoritative first-operation view."""
+    summary_path = view / 'summary.csv'
+    if not summary_path.is_file() or not (view / 'operations.csv').is_file():
+        raise ValueError(
+            f'Missing authoritative metadata in {view}; rerun parameter extraction '
+            'with operation_mode = independent and postoperative_mode = first'
+        )
+    with summary_path.open(encoding='utf-8-sig', newline='') as stream:
+        reader = csv.DictReader(stream)
+        required = {
+            'patient_id', 'operation_count', 'original_operation_count',
+            'selected_operation_id', 'operation_mode', 'postoperative_mode',
+        }
+        if not required.issubset(reader.fieldnames or ()):
+            raise ValueError(
+                f'{summary_path} lacks first-view selection metadata; rerun parameter extraction'
+            )
+        rows = list(reader)
+    metadata = {row['patient_id']: row for row in rows}
+    if len(metadata) != len(rows) or set(metadata) != set(patients):
+        raise ValueError(f'{summary_path} patient identities do not match the operation_001 view')
+
+    def signature(window):
+        """Normalize operation identity and boundary fields for view comparison."""
+        return (
+            window.operation_id, window.start, window.end, window.postoperative_end,
+            window.preoperative_start, window.postoperative_transition,
+            window.transition_status, window.admission_start_minutes,
+            window.admission_end_minutes, window.admission_status,
+        )
+
+    for patient in patients:
+        canonical = root_windows.get(patient, ())
+        identifiers = [window.operation_id for window in canonical]
+        if identifiers != list(range(1, len(identifiers) + 1)):
+            raise ValueError(
+                f'Inconsistent chronological operation IDs for {patient}; '
+                'first mode requires contiguous IDs beginning at 1'
+            )
+        if not canonical or canonical[0].operation_id != 1:
+            raise ValueError(f'No indexed operation 1 exists for {patient}')
+        if (
+            view_windows.get(patient, ()) != (canonical[0],)
+            and tuple(map(signature, view_windows.get(patient, ()))) != (signature(canonical[0]),)
+        ):
+            raise ValueError(
+                f'operation_001 metadata disagrees with canonical operation 1 for {patient}'
+            )
+        row = metadata[patient]
+        try:
+            operation_count = int(row['operation_count'])
+            original_count = int(row['original_operation_count'])
+            selected_id = int(row['selected_operation_id'])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f'Invalid operation_001 selection metadata for {patient}') from exc
+        if (operation_count != 1 or original_count != len(canonical) or selected_id != 1
+                or row['operation_mode'] != 'independent'
+                or row['postoperative_mode'] != 'first'):
+            raise ValueError(
+                f'operation_001 metadata is stale or mismatched for {patient}; '
+                'rerun extraction with operation_mode = independent and postoperative_mode = first'
+            )
+
+
+def _build_first_operation(config, catalog, *, require_labels):
+    """Build one patient row from the validated operation-1 extraction view."""
+    if require_labels and config.label_settings is None:
+        raise ValueError('Label settings are required when require_labels=True')
+    extraction = load_parameter_config(config.parameters_ini)
+    if extraction.operation_mode != 'independent' or extraction.postoperative_mode != 'first':
+        raise ValueError(
+            'First-operation inputs require parameter extraction configured with '
+            'operation_mode = independent and postoperative_mode = first'
+        )
+    view = config.extracted_dir / 'views' / 'operations' / 'operation_001'
+    if not view.is_dir():
+        raise ValueError(
+            f'Missing first-operation view {view}; rerun parameter extraction with '
+            'operation_mode = independent and postoperative_mode = first'
+        )
+    observations, patients = load_observations(view, catalog)
+    if not patients:
+        raise ValueError(f'No patients with indexed operation 1 were found in {view}')
+    root_windows = load_operation_windows(config.extracted_dir, patients)
+    view_windows = load_operation_windows(view, patients)
+    _read_first_view_metadata(view, patients, root_windows, view_windows)
+    operation_starts = {patient: view_windows[patient][0].start for patient in patients}
+    if config.cutoff_minutes is not None and any(
+        start is None for start in operation_starts.values()
+    ):
+        raise ValueError('cutoff_minutes requires a known operation-1 start for every patient')
+
+    _reject_stale_patient_tables(
+        config.output_dir, postoperative_mode='first', require_labels=require_labels,
+    )
+    labels = (
+        resolve_labels(config.extracted_dir, patients, config.label_settings)
+        if require_labels else {}
+    )
+    operation_label_rows = _operation_label_rows(
+        labels, config.label_settings.source if config.label_settings is not None else ''
+    ) if require_labels else []
+    patients, cohort_filter = (
+        _cohort_patients(patients, labels, config, operation_id=1)
+        if require_labels else (patients, None)
+    )
+    grouped = defaultdict(list)
+    for row in observations:
+        if config.cutoff_minutes is not None and row.phase == 'intraoperative':
+            start = operation_starts[row.patient_id]
+            if row.timestamp is None or start is None or row.timestamp - start > config.cutoff_minutes:
+                continue
+        grouped[(row.patient_id, row.key)].append(row)
+    for rows in grouped.values():
+        rows.sort(key=lambda row: (row.timestamp is None,
+                                   row.timestamp if row.timestamp is not None else 0))
+
+    output = config.output_dir / (
+        'patients_labeled.csv' if require_labels else 'patients_unlabeled.csv'
+    )
+    fields = ['patient_id', *config.features]
+    if require_labels:
+        fields.extend(TARGET_FIELDS)
+    config.output_dir.mkdir(parents=True, exist_ok=True)
+    counts = {-1: 0, 1: 0}
+    unlabeled = 0
+    missing = defaultdict(int)
+    with output.open('w', newline='', encoding='utf8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        for patient in patients:
+            row = {'patient_id': patient}
+            for feature in config.features:
+                value = _aggregate(grouped[(patient, feature)], catalog[feature].type,
+                                   config.aggregation)
+                row[feature] = value
+                if not value:
+                    missing[feature] += 1
+            if require_labels:
+                result = labels.get(patient, {})
+                row.update(_target_columns(result, result.get('aki_evidence', 'unknown'), result))
+                binary = result.get('binary_label')
+                if binary is None:
+                    unlabeled += 1
+                else:
+                    counts[binary] += 1
+            writer.writerow(row)
+
+    sidecar_path = config.output_dir / 'operation_labels.csv'
+    if operation_label_rows:
+        with sidecar_path.open('w', newline='', encoding='utf8') as stream:
+            writer = csv.DictWriter(stream, fieldnames=SIDECAR_FIELDS)
+            writer.writeheader()
+            writer.writerows(operation_label_rows)
+    else:
+        sidecar_path.unlink(missing_ok=True)
+    report = {
+        'input_file': str(output),
+        'input_files': [str(output)],
+        'operation_labels_file': str(sidecar_path) if operation_label_rows else None,
+        'patients': len(patients),
+        'unique_patients': len(patients),
+        'features': list(config.features),
+        'missing_by_feature': {feature: missing.get(feature, 0) for feature in config.features},
+        'unlabeled_patients': unlabeled if require_labels else None,
+        'labeled_no_aki': counts[-1] if require_labels else None,
+        'labeled_aki': counts[1] if require_labels else None,
+        'cutoff_minutes': config.cutoff_minutes,
+        'label_kind': config.label_kind if require_labels else None,
+        'label_source': config.label_settings.source if require_labels else None,
+        'postoperative_mode': 'first',
+        'selected_operation_id': 1,
+        'selection_policy': 'first indexed chronological operation',
+    }
+    if cohort_filter is not None:
+        report['cohort_filter'] = cohort_filter
+    if require_labels:
+        report.update(_assessment_summary(config.label_settings))
+    (config.output_dir / 'summary.json').write_text(json.dumps(report, indent=2), encoding='utf8')
+    return report
 
 
 def _build_each_operation(config, catalog, *, require_labels):
@@ -207,7 +454,16 @@ def _build_each_operation(config, catalog, *, require_labels):
                 result = labels.get(patient, {})
                 outcome = result.get('operations', {}).get(operation_id, {})
                 binary = outcome.get('binary_label')
-                row.update(_target_columns(outcome, result.get('aki_evidence', 'unknown')))
+                selected = {
+                    **result,
+                    'selected_operation_id': operation_id,
+                    'selected_for_analysis': True,
+                    'selected_outcome_availability': _outcome_availability(outcome),
+                    'selected_aki_observed_stage': outcome.get('aki_observed_stage'),
+                }
+                row.update(_target_columns(
+                    outcome, result.get('aki_evidence', 'unknown'), selected
+                ))
                 if binary is None:
                     unlabeled += 1
                 else:
@@ -273,6 +529,8 @@ def _build_each_operation(config, catalog, *, require_labels):
         report['cohort_filter'] = {'rule': 'pre_post_creatinine', **{
             key: sum(row[key] for row in filters)
             for key in ('input_rows', 'included_rows', 'excluded_rows')}}
+    if require_labels:
+        report.update(_assessment_summary(config.label_settings))
     (config.output_dir / 'summary.json').write_text(json.dumps(report, indent=2), encoding='utf8')
     return report
 
@@ -310,6 +568,9 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
     unknown=set(config.features)-set(catalog)
     if unknown:
         raise ValueError(f'Unknown feature parameter-phase IDs: {sorted(unknown)}')
+    if (config.label_settings is not None
+            and config.label_settings.clinical.postoperative_mode == 'first'):
+        return _build_first_operation(config, catalog, require_labels=require_labels)
     if (config.label_settings is not None
             and config.label_settings.clinical.postoperative_mode == 'each'):
         return _build_each_operation(config, catalog, require_labels=require_labels)
@@ -353,7 +614,9 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
             if require_labels:
                 result=labels.get(pid,{})
                 label=result.get('binary_label')
-                patient_row.update(_target_columns(result, result.get('aki_evidence', 'unknown')))
+                patient_row.update(_target_columns(
+                    result, result.get('aki_evidence', 'unknown'), result
+                ))
                 if label is None: excluded+=1
                 else: counts[label]+=1
             writer.writerow(patient_row)
@@ -392,5 +655,7 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
     }
     if cohort_filter is not None:
         report['cohort_filter'] = cohort_filter
+    if require_labels:
+        report.update(_assessment_summary(config.label_settings))
     (config.output_dir/'summary.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     return report

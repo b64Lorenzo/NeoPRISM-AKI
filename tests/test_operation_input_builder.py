@@ -168,6 +168,124 @@ def test_each_mode_writes_separate_patient_tables_and_operation_label_sidecar(tm
     assert summary['operation_tables']['2']['patients'] == 1
 
 
+def test_first_mode_uses_operation_one_features_labels_and_no_operation_exclusion(tmp_path):
+    from dataclasses import replace
+
+    config = setup_builder(tmp_path, patient_count=2)
+    parameter_ini = tmp_path / 'config/parameters.ini'
+    parameter_ini.write_text(
+        parameter_ini.read_text(encoding='utf8').replace(
+            'postoperative_mode = each', 'postoperative_mode = first'
+        ),
+        encoding='utf8',
+    )
+    input_ini = tmp_path / 'config/inputsModel.ini'
+    input_ini.write_text(
+        input_ini.read_text(encoding='utf8').replace(
+            'postoperative_mode = each', 'postoperative_mode = first'
+        ),
+        encoding='utf8',
+    )
+    config = load_config(input_ini)
+
+    canonical = tmp_path / 'results/parameters'
+    (canonical / 'summary.csv').write_text(
+        (canonical / 'summary.csv').read_text(encoding='utf8') + 'p3,0\n',
+        encoding='utf8',
+    )
+    first_summary = canonical / 'views/operations/operation_001/summary.csv'
+    with first_summary.open(newline='', encoding='utf8') as stream:
+        view_rows = list(csv.DictReader(stream))
+    view_fields = [
+        'patient_id', 'operation_count', 'original_operation_count', 'selected_operation_id',
+        'operation_mode', 'postoperative_mode',
+    ]
+    with first_summary.open('w', newline='', encoding='utf8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=view_fields)
+        writer.writeheader()
+        for view_row in view_rows:
+            view_row.update(operation_mode='independent', postoperative_mode='first')
+            writer.writerow(view_row)
+    for patient, age in (('p1', 4), ('p2', 5)):
+        write_rows(canonical / 'views/operations/operation_001/preoperative' / f'{patient}.csv', [{
+            'time_minutes': '', 'parameter_id': 'age', 'value': age, 'unit': 'months',
+            'type': 'numeric', 'source_field': 'epic.age', 'value_origin': 'observed', 'operation_id': '',
+        }])
+    write_rows(canonical / 'preoperative/p1.csv', [
+        {'time_minutes': '', 'parameter_id': 'age', 'value': 4, 'unit': 'months',
+         'type': 'numeric', 'source_field': 'epic.age', 'value_origin': 'observed', 'operation_id': ''},
+        {'time_minutes': '', 'parameter_id': 'age', 'value': 5, 'unit': 'months',
+         'type': 'numeric', 'source_field': 'epic.age', 'value_origin': 'observed', 'operation_id': ''},
+    ])
+    write_rows(canonical / 'intraoperative/p1.csv', [
+        {'time_minutes': '10', 'parameter_id': 'pulse', 'value': 10, 'unit': 'bpm',
+         'type': 'numeric', 'source_field': 'epic.pulse', 'value_origin': 'observed', 'operation_id': 1},
+        {'time_minutes': '310', 'parameter_id': 'pulse', 'value': 20, 'unit': 'bpm',
+         'type': 'numeric', 'source_field': 'epic.pulse', 'value_origin': 'observed', 'operation_id': 2},
+    ])
+    write_rows(canonical / 'preoperative/p3.csv', [{
+        'time_minutes': '', 'parameter_id': 'age', 'value': 99, 'unit': 'months',
+        'type': 'numeric', 'source_field': 'epic.age', 'value_origin': 'observed', 'operation_id': '',
+    }])
+    write_rows(canonical / 'intraoperative/p3.csv', [{
+        'time_minutes': '10', 'parameter_id': 'pulse', 'value': 999, 'unit': 'bpm',
+        'type': 'numeric', 'source_field': 'epic.pulse', 'value_origin': 'observed', 'operation_id': '',
+    }])
+
+    report = build(config)
+    with (config.output_dir / 'patients_labeled.csv').open(newline='', encoding='utf8') as stream:
+        labeled = list(csv.DictReader(stream))
+
+    assert report['patients'] == 2
+    assert [(row['patient_id'], row['preoperative/age'], row['intraoperative/pulse'])
+            for row in labeled] == [('p1', '4', '10'), ('p2', '5', '11')]
+    assert [row['aki_stage'] for row in labeled] == ['2', '1']
+    assert labeled[0]['selected_operation_id'] == '1'
+    assert labeled[0]['selected_for_analysis'] == 'True'
+    assert labeled[0]['assessment'] == 'not_applicable'
+    assert labeled[0]['assessment_provenance'] == 'external_adjudication'
+    from src.models.data import read_matrix
+    _matrix_rows, implicit_features = read_matrix(
+        config.output_dir / 'patients_labeled.csv', target_column='aki_stage'
+    )
+    assert implicit_features == ['preoperative/age', 'intraoperative/pulse']
+    sidecar = list(csv.DictReader((config.output_dir / 'operation_labels.csv').open(
+        newline='', encoding='utf8')))
+    assert [(row['patient_id'], row['operation_id']) for row in sidecar] == [
+        ('p1', '1'), ('p1', '2'), ('p2', '1'),
+    ]
+    assert [(row['operation_id'], row['selected_for_analysis']) for row in sidecar[:2]] == [
+        ('1', 'True'), ('2', 'False'),
+    ]
+    summary = json.loads((config.output_dir / 'summary.json').read_text(encoding='utf8'))
+    assert summary['assessment'] == 'not_applicable'
+    assert summary['assessment_provenance'] == 'external_adjudication'
+
+    unlabeled_config = replace(config, output_dir=tmp_path / 'results/inputsModel_first_unlabeled')
+    build(unlabeled_config, require_labels=False)
+    with (unlabeled_config.output_dir / 'patients_unlabeled.csv').open(
+        newline='', encoding='utf8'
+    ) as stream:
+        unlabeled = list(csv.DictReader(stream))
+    assert [(row['patient_id'], row['preoperative/age'], row['intraoperative/pulse'])
+            for row in unlabeled] == [('p1', '4', '10'), ('p2', '5', '11')]
+
+
+def test_first_mode_rejects_mismatched_extraction_configuration(tmp_path):
+    setup_builder(tmp_path)
+    input_ini = tmp_path / 'config/inputsModel.ini'
+    input_ini.write_text(
+        input_ini.read_text(encoding='utf8').replace(
+            'postoperative_mode = each', 'postoperative_mode = first'
+        ),
+        encoding='utf8',
+    )
+    config = load_config(input_ini)
+
+    with pytest.raises(ValueError, match='parameter extraction configured'):
+        build(config)
+
+
 @pytest.mark.parametrize('postoperative_mode', ['each', 'combined'])
 @pytest.mark.parametrize('patient_count', [1, 2, 3, 4])
 def test_small_cohort_summary_reports_exact_counts(
@@ -376,7 +494,7 @@ def test_patient_level_mode_writes_operation_outcome_sidecar(tmp_path):
     assert {row['postoperative_mode'] for row in sidecar} == {'combined'}
     assert [(row['patient_id'], row['operation_id'], row['highest_observed_stage'])
             for row in sidecar] == [
-        ('p1', '1', '2'), ('p1', '2', '0'), ('p2', '1', '1'),
+        ('p1', '1', ''), ('p1', '2', ''), ('p2', '1', ''),
     ]
     assert {row['label_source'] for row in sidecar} == {'external'}
 

@@ -14,6 +14,7 @@ from src.models.contracts import (
     target_semantics,
 )
 from src.models.data import (
+    UNKNOWN,
     Transformer,
     read_matrix,
     select_evidence_cohort,
@@ -229,6 +230,26 @@ def _persist_target_metrics(output, metrics, target):
     return metrics
 
 
+def _class_support(values, target):
+    """Count actual labeled support for every declared target class."""
+    return {str(label): values.count(label) for label in TARGETS[target]}
+
+
+def _assessment_metadata(rows):
+    """Collect unique assessment policies and provenance without patient records."""
+    fields = ("assessment", "assessment_provenance")
+    if not any(field in row for row in rows for field in fields):
+        return None
+    return {
+        field: sorted({
+            value.strip()
+            for row in rows
+            if (value := (row.get(field) or "").strip()).casefold() not in UNKNOWN
+        })
+        for field in fields
+    }
+
+
 def fit(
     matrix,
     output_dir,
@@ -295,6 +316,9 @@ def fit(
     probabilistic = model_type != "multi_output_perceptron"
     rows, features = read_matrix(matrix, target_column=target_column, features=features)
     cohort_summary = summarize_cohort(rows, features)
+    assessment_metadata = _assessment_metadata(rows)
+    if assessment_metadata is not None:
+        cohort_summary["research_metadata"] = {"assessment": assessment_metadata}
     rows, excluded_evidence = select_evidence_cohort(rows, evidence_filter)
     training, validation, excluded_unlabeled = split_rows(
         rows, train_fraction, seed, target_column=target_column
@@ -303,6 +327,14 @@ def fit(
     x, xv = transformer.transform(training), transformer.transform(validation)
     y = [int(row[target_column]) for row in training]
     truth = [int(row[target_column]) for row in validation]
+    class_support = {
+        "all_labeled": _class_support(y + truth, target_column),
+        "training": _class_support(y, target_column),
+        "validation": _class_support(truth, target_column),
+    }
+    missing_target_classes = [
+        int(label) for label, count in class_support["all_labeled"].items() if count == 0
+    ]
     probabilities = None
     if binary_rosenblatt and is_binary_target(target_column):
         model, stats = train_rosenblatt(
@@ -420,6 +452,11 @@ def fit(
             "seed": seed,
             **split_counts,
             "evidence_filter": evidence_filter,
+            "class_support": class_support,
+            "target_class_coverage": "partial" if missing_target_classes else "complete",
+            "missing_target_classes": missing_target_classes,
+            **({"assessment_metadata": assessment_metadata}
+               if assessment_metadata is not None else {}),
         }
     )
     artifact.update(
@@ -427,6 +464,8 @@ def fit(
         target_semantics=target_semantics(target_column),
         transformer=transformer.to_dict(),
         training=stats,
+        **({"research_metadata": {"assessment": assessment_metadata}}
+           if assessment_metadata is not None else {}),
     )
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -478,7 +517,7 @@ def fit(
             labels=TARGETS[target_column],
             scores=scores,
             score_kind="probability" if probabilistic else "decision_score",
-            score_labels=classes if target_column == "aki_stage" else None,
+            score_labels=classes if not is_binary_target(target_column) else None,
             label_names=TARGET_DISPLAY_NAMES[target_column],
         )
         _write_predictions(
@@ -502,6 +541,9 @@ def fit(
                 "excluded_evidence": split_counts["excluded_evidence"],
                 "excluded_unlabeled": split_counts["excluded_unlabeled"],
                 "evidence_filter": evidence_filter,
+                "class_support": class_support,
+                "target_class_coverage": "partial" if missing_target_classes else "complete",
+                "missing_target_classes": missing_target_classes,
             },
             indent=2,
         ),

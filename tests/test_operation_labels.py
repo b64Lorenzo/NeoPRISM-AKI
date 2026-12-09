@@ -40,6 +40,7 @@ def derive(root, **kwargs):
         'baseline_strategy': 'preoperative_last',
         'window_hours': 72,
         'threshold_profile': 'neonatal_2017',
+        'assessment': 'strict',
     }
     protocol.update(kwargs)
     options = ClinicalLabelConfig(**protocol)
@@ -122,6 +123,66 @@ def test_default_last_uses_final_operation_without_losing_earlier_result(tmp_pat
     assert final['postoperative_samples'] == 1
 
 
+
+def test_observed_stage_aggregation_keeps_selected_and_combined_semantics():
+    from src.preprocessing.inputsModel.outcomes import select_recorded_outcomes
+
+    operations = {
+        1: {'stage': 0, 'aki_observed_stage': 0, 'highest_observed_stage': 0},
+        2: {'stage': 3, 'aki_observed_stage': 3, 'highest_observed_stage': 3},
+        3: {'stage': 1, 'aki_observed_stage': 1, 'highest_observed_stage': 1},
+    }
+
+    assert select_recorded_outcomes(operations, 'first')['aki_observed_stage'] == 0
+    assert select_recorded_outcomes(operations, 'last')['aki_observed_stage'] == 1
+    assert select_recorded_outcomes(operations, 'combined')['aki_observed_stage'] == 3
+    assert select_recorded_outcomes(operations, 'first')['selected_operation_id'] == 1
+    assert select_recorded_outcomes(operations, 'last')['selected_operation_id'] == 3
+    assert select_recorded_outcomes(operations, 'combined')['selected_operation_id'] is None
+    assert select_recorded_outcomes(operations, 'first')['selected_aki_observed_stage'] == 0
+    assert select_recorded_outcomes(operations, 'combined')['all_operation_highest_observed_stage'] == 3
+
+
+def test_combined_observed_stage_does_not_turn_unknown_into_zero():
+    from src.preprocessing.inputsModel.outcomes import select_recorded_outcomes
+
+    operations = {
+        1: {'stage': None, 'aki_observed_stage': None},
+        2: {'stage': 0, 'aki_observed_stage': 0},
+    }
+
+    assert select_recorded_outcomes(operations, 'combined')['aki_observed_stage'] is None
+
+@pytest.mark.parametrize(
+    'first, later, expected_stage, expected_observed',
+    [
+        ({'stage': 0, 'binary_label': -1, 'highest_observed_stage': 0},
+         {'stage': 3, 'binary_label': 1, 'highest_observed_stage': 3}, 0, 0),
+        ({'stage': None, 'binary_label': None, 'highest_observed_stage': None},
+         {'stage': 3, 'binary_label': 1, 'highest_observed_stage': 3}, None, None),
+    ],
+)
+def test_first_selects_operation_one_without_later_stage_fallback(
+    first, later, expected_stage, expected_observed
+):
+    from src.preprocessing.inputsModel.clinical_labels import select_operation_results
+
+    result = select_operation_results({2: later, 1: first}, 'first')
+
+    assert result['stage'] == expected_stage
+    assert result['B_i'] == (None if expected_stage is None else int(expected_stage > 0))
+    assert result['selected_operation_id'] == 1
+    assert result['highest_observed_stage'] == expected_observed
+    assert result['all_operation_highest_observed_stage'] == 3
+    assert result['selected_aki_observed_stage'] is None
+    assert result['selected_for_analysis'] is True
+    assert result['selection_policy'] == 'first indexed chronological operation'
+    assert result['selected_outcome_availability'] == (
+        'available' if expected_stage is not None else 'unknown'
+    )
+    assert list(result['operations']) == [1, 2]
+
+
 @pytest.mark.parametrize('mode, expected_stage, expected_status', [
     ('last', 0, 'determined'),
     ('each', None, 'per_operation'),
@@ -130,8 +191,10 @@ def test_default_last_uses_final_operation_without_losing_earlier_result(tmp_pat
 def test_selection_helper_is_pure_and_preserves_every_operation(mode, expected_stage, expected_status):
     from src.preprocessing.inputsModel.clinical_labels import select_operation_results
     operations = {
-        2: {'stage': 0, 'status': 'determined', 'reason': 'external_adjudicated'},
-        1: {'stage': 2, 'status': 'determined', 'reason': 'external_adjudicated'},
+        2: {'stage': 0, 'status': 'determined', 'reason': 'external_adjudicated',
+            'highest_observed_stage': 0},
+        1: {'stage': 2, 'status': 'determined', 'reason': 'external_adjudicated',
+            'highest_observed_stage': 2},
     }
     original = {key: dict(value) for key, value in operations.items()}
 
@@ -156,7 +219,8 @@ def test_selection_helper_is_pure_and_preserves_every_operation(mode, expected_s
 def test_combined_missing_window_is_unknown_except_established_stage3(known_stage, expected):
     from src.preprocessing.inputsModel.clinical_labels import select_operation_results
     result = select_operation_results({
-        1: {'stage': known_stage, 'status': 'determined', 'reason': 'creatinine_only'},
+        1: {'stage': known_stage, 'status': 'determined', 'reason': 'creatinine_only',
+            'highest_observed_stage': known_stage},
         2: {'stage': None, 'status': 'unknown', 'reason': 'operation_end_missing'},
     }, 'combined')
     assert result['stage'] == expected
@@ -164,6 +228,20 @@ def test_combined_missing_window_is_unknown_except_established_stage3(known_stag
     assert result['highest_observed_stage'] == known_stage
     assert result['assessed_operations'] == 1
     assert result['operations'][2]['stage'] is None
+
+
+def test_external_clinical_stage_does_not_fill_raw_observed_stage_diagnostic():
+    from src.preprocessing.inputsModel.outcomes import select_recorded_outcomes
+
+    result = select_recorded_outcomes({
+        1: {'stage': 3, 'aki_stage': 3, 'aki_observed_stage': None},
+    }, 'first')
+
+    assert result['stage'] == 3
+    assert result['aki_stage'] == 3
+    assert result['highest_observed_stage'] is None
+    assert result['all_operation_highest_observed_stage'] is None
+    assert result['selected_aki_observed_stage'] is None
 
 
 @pytest.mark.parametrize('mode', ['last', 'each', 'combined'])

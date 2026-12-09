@@ -74,7 +74,11 @@ Seed controls patient split/resulting order, **not epoch shuffling**. New traini
 
 **Migration:** the direct `train()` API no longer accepts `learning_rate`, `shuffle` or `seed`; use its course-constrained signature above and keep the split seed in the patient workflow. Loading old weights does not turn earlier training runs or metrics into course-parity evidence.
 
-All three signed binary targets are supported. For `aki_stage`, four one-vs-rest fits use class order `[0,1,2,3]`; largest raw score wins, ties prefer the earlier class. These scores are not mutually calibrated probabilities. Frozen artifact inference does not refit or use Ray. See [shared split/transform safeguards](modeling.md#split-and-transformation-contract).
+All three signed binary targets are supported. For **either** `aki_stage` or `aki_observed_stage`, four one-vs-rest fits use class order `[0,1,2,3]`; largest raw score wins, ties prefer the earlier class. `aki_observed_stage` is provisional observed severity, **not** a clinically ascertained maximum. Select it with `--target-column aki_observed_stage` only after building a matrix under the explicit [assessment policy](inputs-and-outcomes.md#provisional-versus-strict-assessment).
+
+The saved multiclass artifact and Rosenblatt prediction loader retain the exact target and its semantics. Frozen inference does not refit or use Ray. This adapter does not alter the course update equations or infer clinical evidence. See [shared split/transform safeguards](modeling.md#split-and-transformation-contract).
+
+The stratified patient split still requires at least two observed classes and two patients in **each observed class**. A singleton severe class fails rather than being dropped. With an absent class, a fit can have partial target coverage while still emitting the fixed four score columns. All-negative heads are fitted for absent classes, and the argmax can **predict a class absent from training**; that is not evidence that class can be recognized. Saved loading requires the full ordered four-class vocabulary. Inspect `class_support`, `target_class_coverage`, missing classes and undefined ROC curves before interpreting results. Four output scores do **not** establish complete four-class evaluation.
 
 ## Training diagnostics
 

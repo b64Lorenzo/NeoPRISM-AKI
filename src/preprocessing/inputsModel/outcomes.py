@@ -200,6 +200,11 @@ def assess_outcomes(
 def normalize_outcome(result: dict) -> dict:
     """Normalize every leaf, preserving signed external AKI and unknown severity."""
     stage = result.get('stage', result.get('aki_stage'))
+    observed_stage = result.get('aki_observed_stage')
+    if observed_stage is not None and (
+        type(observed_stage) is not int or observed_stage not in {0, 1, 2, 3}
+    ):
+        raise ValueError('aki_observed_stage must be 0, 1, 2, 3, or unknown')
     binary = result.get('binary_label', result.get('aki_label'))
     if binary is not None and (type(binary) is not int or binary not in {-1, 1}):
         raise ValueError('Signed AKI label must be -1, +1, or unknown')
@@ -218,15 +223,36 @@ def normalize_outcome(result: dict) -> dict:
 
 def select_recorded_outcomes(mapping: Mapping[int, dict], mode: str) -> dict:
     """Select final/each episodes or explicitly combine independent recorded targets."""
-    if mode not in {'last', 'each', 'combined'}:
-        raise ValueError('Invalid postoperative_mode; choose last, each, or combined')
+    if mode not in {'first', 'last', 'each', 'combined'}:
+        raise ValueError('Invalid postoperative_mode; choose first, last, each, or combined')
+    selection_policy = {
+        'first': 'first indexed chronological operation',
+        'last': 'last indexed operation',
+        'each': 'per-operation outcomes',
+        'combined': 'conservative all-operation combination',
+    }[mode]
     operations = {key: normalize_outcome({**mapping[key], 'operation_id': key})
                   for key in sorted(mapping)}
     stages = [row['stage'] for row in operations.values() if row['stage'] is not None]
-    observed = [row.get('highest_observed_stage', row['stage']) for row in operations.values()]
+    observed = [row.get('highest_observed_stage') for row in operations.values()]
     highest = max((value for value in observed if value is not None), default=None)
+    observed_stages = [row.get('aki_observed_stage') for row in operations.values()]
     if not operations:
         chosen = normalize_outcome({'reason': 'no_operations'})
+    elif mode == 'first':
+        if 1 not in operations:
+            raise ValueError('postoperative_mode = first requires operation_id = 1')
+        chosen = operations[1]
+        return {**chosen, 'operations': operations,
+                'highest_observed_stage': chosen.get('highest_observed_stage'),
+                'all_operation_highest_observed_stage': highest,
+                'selected_aki_observed_stage': chosen.get('aki_observed_stage'),
+                'selected_for_analysis': True,
+                'selected_outcome_availability': _outcome_availability(chosen),
+                'selection_policy': selection_policy,
+                'operation_count': len(operations),
+                'assessed_operations': sum(row['B_i'] is not None for row in operations.values()),
+                'postoperative_mode': mode, 'selected_operation_id': 1}
     elif mode == 'last':
         chosen = operations[max(operations)]
     elif mode == 'each':
@@ -246,7 +272,19 @@ def select_recorded_outcomes(mapping: Mapping[int, dict], mode: str) -> dict:
                                     'aki_reason': aki_reason,
                                     'mortality_reason': 'combined_operation_mortality'})
         chosen['status'] = _status(stage)
+    selected_observed_stage = (
+        max((value for value in observed_stages if value is not None), default=None)
+        if mode == 'combined' and (3 in observed_stages or all(value is not None for value in observed_stages))
+        else chosen.get('aki_observed_stage') if mode in {'first', 'last'} else None
+    )
     return {**chosen, 'operations': operations, 'highest_observed_stage': highest,
+            'all_operation_highest_observed_stage': highest,
+            'aki_observed_stage': selected_observed_stage,
+            'selected_aki_observed_stage': selected_observed_stage,
+            'selected_operation_id': max(operations) if mode == 'last' and operations else None,
+            'selected_for_analysis': bool(operations),
+            'selected_outcome_availability': _outcome_availability(chosen),
+            'selection_policy': selection_policy,
             'operation_count': len(operations),
             'assessed_operations': sum(row['B_i'] is not None for row in operations.values()),
             'postoperative_mode': mode}
@@ -255,6 +293,13 @@ def select_recorded_outcomes(mapping: Mapping[int, dict], mode: str) -> dict:
 def _status(value: int | None) -> str:
     """Describe ascertainment without inventing a clinical outcome class."""
     return 'unknown' if value is None else 'determined'
+
+
+def _outcome_availability(result: Mapping) -> str:
+    """Report whether any selected model outcome is available, not its clinical meaning."""
+    targets = ('B_i', 'D_i', 'G_i', 'aki_label', 'mortality_label', 'favourable_label',
+               'stage', 'aki_stage', 'aki_observed_stage')
+    return 'available' if any(result.get(target) is not None for target in targets) else 'unknown'
 
 
 def _signed(value: int | None) -> int | None:

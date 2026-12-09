@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import configparser
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -70,8 +70,11 @@ def load_config(path: str | Path) -> InputConfig:
         raise ValueError('labels.source must be external, creatinine, external_override, or consensus')
     mode = parser.get('labels', 'postoperative_mode', fallback=parser.get(
         'clinical_aki', 'postoperative_mode', fallback='last')).strip().lower()
-    if mode not in {'last', 'each', 'combined'}:
-        raise ValueError('labels.postoperative_mode must be last, each, or combined')
+    if mode not in {'first', 'last', 'each', 'combined'}:
+        raise ValueError('labels.postoperative_mode must be first, last, each, or combined')
+    assessment = parser.get('labels', 'assessment', fallback='provisional').strip().lower()
+    if assessment not in {'provisional', 'strict'}:
+        raise ValueError('labels.assessment must be provisional or strict')
     raw_cutoff = parser.get('features', 'cutoff_minutes', fallback='').strip()
     cutoff = float(raw_cutoff) if raw_cutoff else None
     if cutoff is not None and (cutoff < 0 or not math.isfinite(cutoff)):
@@ -81,6 +84,13 @@ def load_config(path: str | Path) -> InputConfig:
         renal_horizon = float(raw_window) if raw_window else None
     except ValueError as exc:
         raise ValueError('clinical_aki.window_hours must be positive and finite') from exc
+    raw_lookback = optional_clinical('baseline_lookback_hours')
+    try:
+        lookback_hours = float(raw_lookback) if raw_lookback else None
+    except ValueError as exc:
+        raise ValueError(
+            'clinical_aki.baseline_lookback_hours must be positive and finite'
+        ) from exc
     clinical = ClinicalLabelConfig(
         creatinine_parameter_id=optional_clinical('creatinine_parameter_id'),
         creatinine_unit=optional_clinical('creatinine_unit'),
@@ -92,11 +102,17 @@ def load_config(path: str | Path) -> InputConfig:
         postoperative_mode=mode,
         require_pre_post_creatinine=parser.getboolean(
             'clinical_aki', 'require_pre_post_creatinine', fallback=False),
+        baseline_scope=parser.get('clinical_aki', 'baseline_scope',
+                                  fallback='local_preoperative').strip().lower(),
+        baseline_lookback_hours=lookback_hours,
+        allow_previous_postoperative_reference=parser.getboolean(
+            'clinical_aki', 'allow_previous_postoperative_reference', fallback=False),
+        assessment=assessment,
     )
     if source == 'external' and clinical.require_pre_post_creatinine:
         raise ValueError('require_pre_post_creatinine needs a creatinine-derived label source')
     if source != 'external':
-        clinical.validate(require_window=kind != 'binary')
+        clinical.validate(require_window=(assessment == 'strict' or kind != 'binary'))
     if clinical.creatinine_parameter_id and f'postoperative/{clinical.creatinine_parameter_id}' in features:
         raise ValueError('postoperative AKI creatinine cannot be a predictor because it defines the outcome')
     if any(feature.startswith('postoperative/') for feature in features):

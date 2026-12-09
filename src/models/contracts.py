@@ -5,6 +5,7 @@ TARGETS = {
     "mortality_label": (-1, 1),
     "favourable_label": (-1, 1),
     "aki_stage": (0, 1, 2, 3),
+    "aki_observed_stage": (0, 1, 2, 3),
 }
 BINARY_TARGETS = frozenset(target for target, labels in TARGETS.items() if labels == (-1, 1))
 TARGET_DISPLAY_NAMES = {
@@ -12,9 +13,36 @@ TARGET_DISPLAY_NAMES = {
     "mortality_label": ("No mortality", "Mortality"),
     "favourable_label": ("Unfavourable", "Favourable"),
     "aki_stage": ("Stage 0", "Stage 1", "Stage 2", "Stage 3"),
+    "aki_observed_stage": (
+        "Provisional observed stage 0", "Provisional observed stage 1",
+        "Provisional observed stage 2", "Provisional observed stage 3",
+    ),
 }
 OUTCOME_COLUMNS = frozenset(
     {"patient_id", "B_i", "D_i", "G_i", "binary_label", "stage", *TARGETS}
+)
+RESEARCH_AUDIT_COLUMNS = (
+    "assessment", "assessment_provenance", "baseline_scope", "baseline_lookback_hours",
+    "operation_start_minutes", "operation_end_minutes", "postoperative_end_minutes",
+    "preoperative_start_minutes", "postoperative_transition_minutes", "transition_status",
+    "admission_start_minutes", "admission_end_minutes", "admission_status",
+    "baseline_strategy", "baseline_admission_boundary_status",
+    "baseline_eligible_preoperation_reading_count",
+    "baseline_eligible_previous_postoperative_reading_count",
+    "baseline_eligibility_reason", "baseline_coincident_conflict", "baseline_mg_dl",
+    "baseline_reference_mg_dl", "baseline_reference_original_value",
+    "baseline_reference_unit", "baseline_reference_timestamp_minutes",
+    "baseline_reference_phase", "baseline_reference_operation_id",
+    "baseline_reference_source_field", "baseline_reference_value_origin",
+    "highest_trigger_reference_mg_dl", "highest_trigger_reference_timestamp_minutes",
+    "highest_trigger_reference_phase", "highest_trigger_reference_operation_id",
+    "highest_trigger_observation_timestamp_minutes", "creatinine_pre_post_eligible",
+    "creatinine_pre_post_eligibility_reason", "selected_operation_id",
+    "selected_for_analysis", "selection_policy", "selected_outcome_availability",
+    "selected_aki_observed_stage", "aki_observed_stage_status", "aki_observed_stage_reason",
+    "all_operation_highest_observed_stage",
+    "automatic_aki_observed_stage", "reference_timestamp_minutes",
+    "reference_operation_id", "eligibility_reason",
 )
 METADATA_COLUMNS = frozenset(
     {
@@ -27,10 +55,25 @@ METADATA_COLUMNS = frozenset(
         "provenance", "outcome_evidence_provenance", "label_source", "mortality_window_hours",
         "evidence", "renal_negative_adequate", "renal_maximum_ascertained",
         "status", "reason",
+        "assessment", "assessment_provenance",
+        "baseline_scope", "baseline_lookback_hours", "baseline_strategy",
+        "baseline_admission_boundary_status", "baseline_eligible_preoperation_reading_count",
+        "baseline_eligible_previous_postoperative_reading_count", "baseline_eligibility_reason",
+        "baseline_coincident_conflict", "baseline_mg_dl", "baseline_reference_mg_dl",
+        "baseline_reference_original_value", "baseline_reference_unit",
+        "baseline_reference_timestamp_minutes", "baseline_reference_phase",
+        "baseline_reference_operation_id", "baseline_reference_source_field",
+        "baseline_reference_value_origin", "highest_trigger_reference_mg_dl",
+        "highest_trigger_reference_timestamp_minutes", "highest_trigger_reference_phase",
+        "highest_trigger_reference_operation_id", "highest_trigger_observation_timestamp_minutes",
+        "creatinine_pre_post_eligible", "creatinine_pre_post_eligibility_reason",
+        "selected_operation_id", "selected_for_analysis", "selection_policy",
+        "selected_outcome_availability", "all_operation_highest_observed_stage",
+        "reference_timestamp_minutes", "reference_operation_id", "eligibility_reason",
         *(f"{target}_{suffix}" for target in TARGETS for suffix in ("status", "reason")),
         *(f"{target}_{suffix}" for target in ("B_i", "D_i", "G_i") for suffix in ("status", "reason")),
     }
-)
+) | frozenset(RESEARCH_AUDIT_COLUMNS)
 HIDDEN_ACTIVATIONS = ("relu", "leaky_relu", "sigmoid", "tanh", "linear")
 
 

@@ -194,6 +194,15 @@ def _record_operation(window, renal: dict, evidence: EpisodeEvidence, options: O
         mortality_window_hours=options.mortality_window_hours,
     )
     return {**renal, **recorded.as_dict(), 'operation_id': window.operation_id,
+            'operation_start_minutes': window.start,
+            'operation_end_minutes': window.end,
+            'postoperative_end_minutes': window.postoperative_end,
+            'preoperative_start_minutes': window.preoperative_start,
+            'postoperative_transition_minutes': window.postoperative_transition,
+            'transition_status': window.transition_status,
+            'admission_start_minutes': window.admission_start_minutes,
+            'admission_end_minutes': window.admission_end_minutes,
+            'admission_status': window.admission_status,
             'termination': evidence.termination,
             'outcome_evidence_provenance': evidence.provenance,
             'renal_followup_end_minutes': evidence.renal_followup_end_minutes,
@@ -214,18 +223,26 @@ def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSett
         raise ValueError('labels.source must be external, creatinine, external_override, or consensus')
     if settings.source == 'external' and settings.clinical.require_pre_post_creatinine:
         raise ValueError('require_pre_post_creatinine needs a creatinine-derived label source')
+    if (settings.source != 'external' and settings.clinical.assessment == 'strict'
+            and settings.outcomes.evidence_csv is None):
+        raise ValueError(
+            'assessment=strict requires outcomes.evidence_csv for creatinine-derived labels'
+        )
     external_patient, external_operations, operation_keyed, windows = {}, {}, False, {}
     if settings.source != 'creatinine':
         external_patient, external_operations, operation_keyed, windows = _read_external(
             Path(extracted_dir), patients, settings)
     mode = settings.clinical.postoperative_mode
-    if mode == 'each' and not operation_keyed and settings.source != 'creatinine':
-        raise ValueError('Per-operation labels require an operation_id column in the external label CSV')
+    if mode in {'first', 'each'} and not operation_keyed and settings.source != 'creatinine':
+        requirement = 'first-mode labels' if mode == 'first' else 'Per-operation labels'
+        raise ValueError(
+            f'{requirement} require an operation_id column in the external label CSV'
+        )
     windows = windows or load_operation_windows(Path(extracted_dir), patients)
     reviewed = load_episode_evidence(settings.outcomes.evidence_csv, windows)
     clinical = (derive_labels(
         extracted_dir, patients, settings.clinical, reviewed,
-        simple_binary=settings.kind == 'binary')
+        assessment=settings.clinical.assessment, kind=settings.kind)
         if settings.source != 'external' else {})
     modality = _read_evidence(settings.csv_path, patients)
     results = {}
@@ -234,14 +251,80 @@ def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSett
         auto = clinical.get(patient, {}).get('operations', {})
         for window in windows[patient]:
             operation_id = window.operation_id
+            automatic = auto.get(operation_id, {})
+            external = external_operations.get(
+                patient, {}
+            ).get(operation_id, _unknown('no_external_label'))
             renal = _merge_renal(
-                external_operations.get(patient, {}).get(operation_id, _unknown('no_external_label')),
-                auto.get(operation_id, _unknown('no_clinical_label')), settings.source)
-            operations[operation_id] = _record_operation(
-                window, renal, reviewed.get((patient, operation_id), EpisodeEvidence()), settings.outcomes)
+                external, automatic or _unknown('no_clinical_label'), settings.source
+            )
+            operation = _record_operation(
+                window, renal, reviewed.get((patient, operation_id), EpisodeEvidence()),
+                settings.outcomes,
+            )
+            raw_observed = automatic.get('aki_observed_stage')
+            if settings.source == 'external':
+                observed = None
+                observed_status = 'not_applicable'
+                observed_reason = 'external_adjudication_not_applicable'
+                assessment, assessment_provenance = 'not_applicable', 'external_adjudication'
+            elif settings.source == 'consensus':
+                external_record = normalize_outcome(external)
+                automatic_record = normalize_outcome(automatic or _unknown('no_clinical_label'))
+                stage_discordant = (
+                    external_record['stage'] is not None and raw_observed is not None
+                    and external_record['stage'] != raw_observed
+                )
+                binary_agreement = (
+                    external_record['B_i'] is not None
+                    and external_record['B_i'] == automatic_record['B_i']
+                )
+                if stage_discordant:
+                    observed = None
+                    observed_status = 'suppressed_discordant_consensus'
+                    observed_reason = 'discordant_external_stage'
+                elif binary_agreement:
+                    observed = raw_observed
+                    observed_status = automatic.get(
+                        'aki_observed_stage_status', 'determined' if observed is not None else 'unknown'
+                    )
+                    observed_reason = automatic.get(
+                        'aki_observed_stage_reason', 'automatic_observed_stage_unavailable'
+                    )
+                else:
+                    observed = None
+                    observed_status = 'unknown'
+                    observed_reason = 'consensus_not_established'
+                assessment = settings.clinical.assessment
+                assessment_provenance = f'creatinine_{assessment}_component'
+            else:
+                observed = raw_observed
+                observed_status = automatic.get(
+                    'aki_observed_stage_status', 'determined' if observed is not None else 'unknown'
+                )
+                observed_reason = automatic.get(
+                    'aki_observed_stage_reason', 'automatic_observed_stage_unavailable'
+                )
+                assessment = settings.clinical.assessment
+                assessment_provenance = automatic.get(
+                    'assessment_provenance', f'creatinine_{assessment}'
+                )
+                if settings.source == 'external_override':
+                    assessment_provenance = f'creatinine_{assessment}_component'
+            operation.update(
+                aki_observed_stage=observed,
+                aki_observed_stage_status=observed_status,
+                aki_observed_stage_reason=observed_reason,
+                automatic_aki_observed_stage=raw_observed,
+                highest_observed_stage=automatic.get('highest_observed_stage'),
+                assessment=assessment,
+                assessment_provenance=assessment_provenance,
+            )
+            operations[operation_id] = operation
             if settings.clinical.require_pre_post_creatinine:
-                operations[operation_id]['creatinine_pre_post_eligible'] = auto.get(
-                    operation_id, {}).get('creatinine_pre_post_eligible', False)
+                operation['creatinine_pre_post_eligible'] = automatic.get(
+                    'creatinine_pre_post_eligible', False
+                )
         chosen = select_recorded_outcomes(operations, mode)
         if not operation_keyed and settings.source != 'creatinine':
             renal = _merge_renal(external_patient.get(patient, _unknown('no_external_label')),
@@ -257,5 +340,36 @@ def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSett
                 'intraoperative_death_nonassessable' if intraoperative_death else renal['aki_stage_reason'],
                 chosen['mortality_reason'])
             chosen = {**chosen, **recorded.as_dict()}
+        chosen['assessment'] = (
+            'not_applicable' if settings.source == 'external'
+            else settings.clinical.assessment
+        )
+        if settings.source == 'external':
+            chosen['assessment_provenance'] = 'external_adjudication'
+        elif settings.source in {'external_override', 'consensus'}:
+            chosen['assessment_provenance'] = (
+                f'creatinine_{settings.clinical.assessment}_component'
+            )
+        else:
+            chosen['assessment_provenance'] = f'creatinine_{settings.clinical.assessment}'
+        chosen['aki_observed_stage_status'] = (
+            'not_applicable' if settings.source == 'external'
+            else 'determined' if chosen.get('aki_observed_stage') is not None
+            else 'unknown'
+        )
+        if chosen['aki_observed_stage_status'] == 'unknown':
+            chosen['aki_observed_stage_reason'] = 'observed_stage_unavailable_or_suppressed'
+        chosen['selected_outcome_availability'] = (
+            'available' if any(chosen.get(key) is not None for key in (
+                'aki_label', 'mortality_label', 'favourable_label', 'aki_stage',
+                'aki_observed_stage',
+            )) else 'unknown'
+        )
+        chosen['selection_policy'] = {
+            'first': 'first indexed chronological operation',
+            'last': 'last indexed operation',
+            'each': 'per-operation outcomes',
+            'combined': 'conservative all-operation combination',
+        }[mode]
         results[patient] = {**chosen, 'aki_evidence': modality[patient]}
     return results

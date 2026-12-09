@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from test_operation_input_builder import FIELDS
 
+from src.models.data import read_matrix
 from src.preprocessing.inputsModel.builder import build
 from src.preprocessing.inputsModel.config import load_config
 from src.preprocessing.inputsModel.label_strategy import resolve_labels
@@ -80,6 +81,47 @@ def test_configuration_enables_paired_creatinine_cohort(tmp_path):
     assert config.label_settings.clinical.require_pre_post_creatinine is True
 
 
+def test_creatinine_assessment_defaults_provisional_and_explicit_strict_is_parsed(tmp_path):
+    path = write_config(tmp_path)
+    config = load_config(path)
+    assert config.label_settings is not None
+    assert config.label_settings.clinical.assessment == "provisional"
+
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "threshold_profile = neonatal_2017\n",
+        "threshold_profile = neonatal_2017\nwindow_hours = 72\n").replace(
+        "kind = binary\n", "kind = binary\nassessment = strict\n"), encoding="utf-8")
+    strict = load_config(path)
+    assert strict.label_settings is not None
+    assert strict.label_settings.clinical.assessment == "strict"
+
+
+def test_provisional_ordinal_config_needs_no_review_evidence_csv(tmp_path):
+    path = write_config(tmp_path)
+    text = path.read_text(encoding="utf-8").replace(
+        "kind = binary\n", "kind = kdigo_stage\nassessment = provisional\n")
+    path.write_text(text.replace(
+        "threshold_profile = neonatal_2017\n",
+        "threshold_profile = neonatal_2017\nwindow_hours = 72\n"), encoding="utf-8")
+    config = load_config(path)
+    assert config.label_settings is not None
+    assert config.label_settings.clinical.assessment == "provisional"
+    assert config.label_settings.outcomes.evidence_csv is None
+
+
+def test_strict_creatinine_assessment_requires_configured_review_evidence(tmp_path):
+    path = write_config(tmp_path)
+    config = load_config(path)
+    assert config.label_settings is not None
+    settings = replace(config.label_settings, clinical=replace(
+        config.label_settings.clinical, assessment="strict"))
+    with pytest.raises(ValueError, match="assessment=strict requires outcomes.evidence_csv"):
+        resolve_labels(config.extracted_dir, [], settings)
+
+
+
+
+
 @pytest.mark.parametrize("flag", [None, "false"])
 def test_requirement_is_opt_in(tmp_path, flag):
     config = load_config(write_config(tmp_path, flag=flag))
@@ -109,8 +151,10 @@ def test_pooled_matrix_excludes_post_only_positive_without_changing_label(tmp_pa
     assert report["cohort_filter"] == {
         "rule": "pre_post_creatinine", "input_rows": 2, "included_rows": 1, "excluded_rows": 1,
     }
-    assert not any(key.startswith("postoperative/") or key == "creatinine_pre_post_eligible"
-                   for key in rows[0])
+    assert not any(key.startswith("postoperative/") for key in rows[0])
+    assert rows[0]["creatinine_pre_post_eligible"].casefold() == "true"
+    _, features = read_matrix(config.output_dir / "patients_labeled.csv")
+    assert features == ["preoperative/age"]
     audit = csv_rows(config.output_dir / "operation_labels.csv")
     assert {row["patient_id"] for row in audit} == {"paired", "post_only"}
     assert next(row for row in audit if row["patient_id"] == "post_only")["aki_label"] == "1"
@@ -283,8 +327,18 @@ def test_strict_unknown_target_is_not_confused_with_measurement_absence(tmp_path
     config = setup_cohort(tmp_path, {"synthetic": {
         "preoperative": [(-10, 1)], "postoperative": [(90, 1)]}})
     assert config.label_settings is not None
-    config = replace(config, label_settings=replace(config.label_settings, kind="kdigo_stage",
-        clinical=replace(config.label_settings.clinical, window_hours=1)))
+    from src.preprocessing.inputsModel.outcomes import EVIDENCE_COLUMNS
+
+    evidence_path = tmp_path / "outcome-evidence.csv"
+    with evidence_path.open("w", newline="", encoding="utf-8") as stream:
+        csv.writer(stream).writerow(EVIDENCE_COLUMNS)
+    settings = replace(
+        config.label_settings,
+        kind="kdigo_stage",
+        clinical=replace(config.label_settings.clinical, assessment="strict", window_hours=1),
+        outcomes=replace(config.label_settings.outcomes, evidence_csv=evidence_path),
+    )
+    config = replace(config, label_kind="kdigo_stage", label_settings=settings)
     report = build(config)
     assert report["patients"] == report["unlabeled_patients"] == 1
     assert csv_rows(config.output_dir / "patients_labeled.csv")[0]["aki_label"] == ""

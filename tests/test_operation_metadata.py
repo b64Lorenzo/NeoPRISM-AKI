@@ -232,6 +232,26 @@ def test_declared_optional_metadata_columns_cannot_be_truncated(tmp_path):
         load_windows(tmp_path)
 
 
+def test_verified_admission_bounds_roundtrip_on_the_common_clock(tmp_path):
+    columns = [*COLUMNS, 'admission_start_minutes', 'admission_end_minutes', 'admission_status']
+    write_operations(tmp_path, [['p1', 1, 0, 60, 100, -30, 200, 'verified']], columns)
+
+    window, = load_windows(tmp_path)['p1']
+
+    assert (window.admission_start_minutes, window.admission_end_minutes,
+            window.admission_status) == (-30, 200, 'verified')
+
+
+def test_legacy_operation_metadata_does_not_invent_verified_admission(tmp_path):
+    write_operations(tmp_path, [['p1', 1, 0, 60, 100]])
+
+    window, = load_windows(tmp_path)['p1']
+
+    assert window.admission_start_minutes is None
+    assert window.admission_end_minutes is None
+    assert window.admission_status == 'unverified'
+
+
 def test_legacy_next_start_cap_is_labeled_fallback_not_explicit_transition(tmp_path):
     write_operations(tmp_path, [['p1', 1, 0, 60, ''], ['p1', 2, 300, 360, '']])
     first, final = load_windows(tmp_path)['p1']

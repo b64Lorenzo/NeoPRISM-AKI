@@ -4,7 +4,12 @@ import csv
 import json
 from pathlib import Path
 
-from src.models.contracts import artifact_target, is_forbidden_predictor
+from src.models.contracts import (
+    TARGETS,
+    artifact_target,
+    is_binary_target,
+    is_forbidden_predictor,
+)
 from src.models.rosenblatt_perceptron.core import Perceptron
 from src.models.rosenblatt_perceptron.ovr import RosenblattOneVsRest
 from src.models.rosenblatt_perceptron.transform import Transformer
@@ -29,10 +34,10 @@ def load_artifact(
             raise ValueError('Model weights/transform dimension mismatch')
         model=Perceptron([float(w) for w in weights],float(bias),float(data['threshold']))
     elif model_type=='multiclass_rosenblatt_perceptron':
-        if target!='aki_stage':
-            raise ValueError('Multiclass Rosenblatt artifact requires aki_stage')
+        if is_binary_target(target):
+            raise ValueError('Multiclass Rosenblatt artifact requires an ordinal target')
         model=RosenblattOneVsRest.from_dict(data)
-        if model.classes != (0, 1, 2, 3) or any(
+        if model.classes != tuple(TARGETS[target]) or any(
             len(item.weights) != expected for item in model.models
         ):
             raise ValueError('Model classes/transform dimensions do not match target')

@@ -51,6 +51,9 @@ class OperationWindow:
     preoperative_start: float | None = None
     postoperative_transition: float | None = None
     transition_status: str = 'unverified'
+    admission_start_minutes: float | None = None
+    admission_end_minutes: float | None = None
+    admission_status: str = 'unverified'
 
 
 def _window(row: dict, operation_id: int, provenance: str = 'operations') -> OperationWindow:
@@ -66,6 +69,15 @@ def _window(row: dict, operation_id: int, provenance: str = 'operations') -> Ope
     cap = _minutes(row, 'postoperative_end_minutes')
     if status in {'next_operation_start', 'admission_end'} and cap is None:
         raise ValueError('Fallback transition_status requires postoperative_end_minutes')
+    admission_start = _minutes(row, 'admission_start_minutes')
+    admission_end = _minutes(row, 'admission_end_minutes')
+    admission_status = (row.get('admission_status') or '').strip() or 'unverified'
+    if admission_status not in {'verified', 'unverified'}:
+        raise ValueError('Invalid admission_status')
+    if admission_status == 'verified' and (admission_start is None or admission_end is None):
+        raise ValueError('Verified admission requires admission start and end bounds')
+    if admission_start is not None and admission_end is not None and admission_start >= admission_end:
+        raise ValueError('Admission start must precede admission end')
     return OperationWindow(
         operation_id=operation_id,
         start=_minutes(row, 'operation_start_minutes'),
@@ -75,6 +87,9 @@ def _window(row: dict, operation_id: int, provenance: str = 'operations') -> Ope
         preoperative_start=_minutes(row, 'preoperative_start_minutes'),
         postoperative_transition=transition,
         transition_status=status,
+        admission_start_minutes=admission_start,
+        admission_end_minutes=admission_end,
+        admission_status=admission_status,
     )
 
 
@@ -97,6 +112,17 @@ def _validate_window(window: OperationWindow) -> None:
             raise ValueError('Postoperative transition requires a preceding operation end')
         if cap is not None and cap > transition:
             raise ValueError('Postoperative end must not exceed the explicit transition')
+    if window.admission_status == 'verified':
+        admission_start = window.admission_start_minutes
+        admission_end = window.admission_end_minutes
+        if admission_start is None or admission_end is None:
+            raise ValueError('Verified admission requires admission start and end bounds')
+        if window.start is not None and window.start < admission_start:
+            raise ValueError('Operation starts before verified admission')
+        if window.start is not None and window.start >= admission_end:
+            raise ValueError('Operation starts after verified admission end')
+        if window.end is not None and window.end > admission_end:
+            raise ValueError('Operation ends after verified admission end')
 
 
 def _load_summary(path: Path) -> dict[str, dict]:

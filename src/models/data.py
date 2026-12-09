@@ -110,14 +110,21 @@ def split_rows(rows, fraction, seed, *, target_column="aki_label"):
             raise ValueError("Invalid target label for the selected target column")
         groups[int(raw)].append(row)
     populated = [group for group in groups.values() if group]
+    class_counts = {label: len(group) for label, group in groups.items() if group}
     if len(populated) < 2:
-        raise ValueError("Training requires at least two observed classes")
+        raise ValueError(
+            "Training requires at least two observed classes; "
+            f"class_counts={class_counts}"
+        )
     rng = random.Random(seed)
     training, validation = [], []
-    for group in populated:
+    for group in groups.values():
+        if not group:
+            continue
         if len(group) < 2:
             raise ValueError(
-                "Need >=2 patients in each observed class for stratified validation"
+                "Need >=2 patients in each observed class for stratified validation; "
+                f"class_counts={class_counts}"
             )
         group = group[:]
         rng.shuffle(group)

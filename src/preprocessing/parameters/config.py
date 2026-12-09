@@ -118,7 +118,9 @@ def load_config(path: str | Path) -> ExtractionConfig:
         return value
 
     operation_mode = choice("operation_mode", ("independent", "combined"), "combined")
-    postoperative_mode = choice("postoperative_mode", ("last", "each", "combined"), "last")
+    postoperative_mode = choice("postoperative_mode", ("last", "each", "combined", "first"), "last")
+    if postoperative_mode == "first" and operation_mode != "independent":
+        raise ValueError("postoperative_mode = first requires operation_mode = independent")
     admission_consistency = choice("admission_consistency", ("if_present", "strict"), "if_present")
     file_grouping = choice("file_grouping", GROUPING_POLICIES, DEFAULT_GROUPING)
 

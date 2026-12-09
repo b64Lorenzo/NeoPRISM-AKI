@@ -2,6 +2,21 @@
 
 Project releases use `vX.Y.Z` tags. See [the release process](docs/maintenance.md#versioning-and-releases).
 
+## [0.10.0] — 2026-12-09
+
+### Added
+
+- Add an explicit first-operation analysis view and input mode. Keep canonical multi-operation extraction and episode audit intact while aligning operation-1 features, labels, cutoffs and paired-creatinine eligibility; unknown operation-1 outcomes never fall back to later operations.
+- Add bounded chronological creatinine reference lookback with optional, explicit previous-postoperative reference eligibility and provenance. Reference eligibility does not change original phase or operation ownership.
+- Add the distinct four-class `aki_observed_stage` target for provisional creatinine-derived ordinal experiments; retain `aki_stage` for clinically ascertained maximum-stage semantics and external adjudication.
+- Add an independent `[labels] assessment = provisional | strict` policy. Provisional ordinal experiments do not require a reviewed outcome-evidence CSV; strict creatinine-derived assessment requires explicit reviewed evidence.
+- Report ordinal class support and missing target classes, align ROC score columns to fitted class order, and register exported audit metadata as forbidden predictors. Preserve the existing stratified patient-split minimums.
+
+### Migration and scope
+
+- Regenerate input matrices and model artifacts created by the local experimental patch if it stored provisional observed severity under `aki_stage`; those outputs do not represent the new target contract. Select `aki_observed_stage` for provisional observed severity and `aki_stage` only for clinically ascertained maximum-stage or external adjudication.
+- Release verification uses fabricated patients only. No patient-level data, local mappings or generated cohort outputs are included. Software tests do not establish clinical validity; existing timing and creatinine thresholds are unchanged.
+
 ## [0.9.3] — 2026-12-09
 
 ### Added
