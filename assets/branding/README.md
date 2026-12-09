@@ -9,4 +9,4 @@
 
 Palette: midnight `#091721`, teal `#63D8D2`, pale ink `#F0F6F5`, slate `#91AAB4`.
 
-Artwork may retain earlier roadmap wording; [current documentation](../../docs/README.md), not graphics, defines supported behaviour. These assets imply no clinical validation or decision-support capability.
+Artwork may retain earlier roadmap wording; [current documentation](../../README.md), not graphics, defines supported behaviour. These assets imply no clinical validation or decision-support capability.

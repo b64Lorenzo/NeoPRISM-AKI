@@ -1,25 +1,17 @@
 # NeoPRISM-AKI
 
 [![Latest release](https://img.shields.io/github/v/release/b64Lorenzo/NeoPRISM-AKI)](https://github.com/b64Lorenzo/NeoPRISM-AKI/releases/latest)
+[![Python 3.12–3.13](https://img.shields.io/badge/python-3.12%E2%80%933.13-63d8d2)](pyproject.toml)
 
-Research-only perioperative preprocessing and classification: phase-aware extraction, missingness views, reviewed AKI labels and patient-disjoint model baselines. **Not clinical decision support.** Synthetic tests establish software behaviour, not clinical validity.
+**From perioperative exports to reproducible research baselines.** NeoPRISM-AKI extracts phase-aware observations, makes missingness visible, builds explicitly defined outcome targets, and fits patient-disjoint classifiers.
 
-```mermaid
-flowchart LR
-  R[Approved CSVs] --> E[Extract phases and operation index]
-  C[Explicit INI mappings] --> E
-  E --> V[Dashboards / missingness]
-  E --> F[Prediction-time features]
-  A[Reviewed outcome evidence] --> X[Patient matrix]
-  F --> X
-  X --> T[Patient split / train-only transforms]
-  T --> M[Train / validate / save]
-  M --> P[Artifact-only inference]
-```
+![NeoPRISM-AKI workflow: inspect approved exports, extract and review, build a matrix with separate outcome evidence, train and evaluate, then predict from a frozen artifact](docs/figures/workflow.svg)
 
-## Quick start
+> **Research only — not clinical decision support.** Synthetic tests verify software behaviour, not clinical validity. Missing evidence is not a negative outcome; model scores and probabilities are not validated clinical risks.
 
-Use Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/), from the checkout root:
+## Start here
+
+From the checkout root, with **Python 3.12 or 3.13** and [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync --group dev
@@ -27,18 +19,48 @@ uv run python -m src.cli --help
 uv run python -m pytest -q tests src/models/rosenblatt_perceptron/tests src/tests
 ```
 
-1. Review [filename identity and private inventories](docs/csv-inventory-and-logging.md).
-2. Copy the example INIs; preserve local configurations. Set explicit source fields, units and [phase boundaries](docs/parameter-extraction.md). Merge additions without duplicate sections.
-3. Extract approved inputs, then [build model inputs](docs/model-inputs-and-labels.md). Choose prediction-time features and reviewed outcome semantics; see [targets, evidence and clinical limits](docs/aki-labeling-protocol.md).
-4. [Train and predict](docs/classification-models.md); use each command's `--help` for options. [XML](docs/xml-pipeline.md) optionally coordinates the same stages. Never run an active clinical configuration as a smoke test.
+This setup/help/test path needs no clinical dataset. Use the source checkout for the examples and configuration templates; the wheel contains the runtime, not those files.
 
-## Interpretation and safeguards
+### Follow the data, not a pile of guides
 
-- Creatinine-derived stage `0` requires an eligible postoperative sample, a valid selected reference, no observed trigger, adequate negative evidence, maximum ascertainment and reliable follow-up through the effective renal cutoff. An inferred next-operation start ends observation but does not itself establish complete negative follow-up. A qualifying `0.3 mg/dL` rise or absolute stage-`3` threshold can establish AKI without a ratio baseline. The software checks supplied timing and units, not whether clinical coverage is complete.
-- Recorded `B_i`/`D_i`/`G_i` use `0/1/unknown`; signed model labels map known bits to `-1/+1`, with `aki_stage` separate. `D_i` needs verified vital evidence and an explicit mortality horizon (no default). `G_i=0` if either adverse bit is `1`; `G_i=1` only if both are `0`. The cited NIDDK report does not validate this project's optional 72-hour protocol.
-- Models support `aki_label`, `mortality_label`, `favourable_label` and `aki_stage`. Choose only prediction-time-available predictors. Guards reject recognized outcome/assessment names and `postoperative/` columns, but are name-based; custom aliases or arbitrary outcome/follow-up metadata may pass. Timestamps alone do not establish result availability.
-- MLP, logistic and hard multi-output training use **real local Ray tasks**; saved-artifact inference does not import/start Ray. [Rosenblatt](docs/rosenblatt-perceptron.md) preserves the pinned course algorithm.
-- Perceptron scores are not probabilities. Softmax probabilities are not calibrated clinical risks. External validation, protocol review and repeated-patient study design remain necessary.
-- CSVs, dashboards, split IDs, console captures and Ray temporary data are sensitive. Aggregate summaries include exact small counts and are not de-identification.
+| Step | Guide | What you will decide |
+|---|---|---|
+| **1 · Inspect & extract** | [Preprocessing](docs/preprocessing.md) | Filename identity, source mappings, operation phases, derived values and dashboards |
+| **2 · Define the study** | [Inputs & outcomes](docs/inputs-and-outcomes.md) | Prediction time, feature aggregation, AKI/mortality evidence and repeated operations |
+| **3 · Fit & evaluate** | [Modeling](docs/modeling.md) | Learner, INI profile, target, patient split, artifacts and interpretation |
+| **4 · Understand the baseline** | [Rosenblatt](docs/rosenblatt-perceptron.md) | Exact course algorithm, a synthetic decision-boundary graph and diagnostics |
+| **5 · Automate & maintain** | [Maintenance](docs/maintenance.md) | XML orchestration, code map, extensions, verification and releases |
 
-[Documentation index](docs/README.md) · [Code map](docs/code-structure.md) · [Release guide](docs/release-process.md) · [Attribution](THIRD_PARTY_NOTICES.md)
+**For a first study:** read 1 → 2 → 3. **For the course algorithm:** go straight to 4. **For maintainers:** start at 5.
+
+### First real workflow
+
+1. Review the [filename grammar](docs/preprocessing.md#filename-identity) and reconcile filename families with authoritative identities. Never treat a file count as a verified cohort count.
+2. Copy the appropriate `*.example.ini` files **only where local INIs do not already exist**. Review source fields, units, boundaries, paths and outcome assumptions. Templates are not clinically verified mappings.
+3. Extract approved inputs into a fresh destination. Build a matrix from reviewed extraction views and prediction-time-available features.
+4. Train on a selected target; predict later using the saved artifact and an unlabeled matrix. Keep repeated operations from the same person in the same study group.
+
+The guides contain stage-specific commands. The CLI's `--help` is the option reference. [XML](docs/maintenance.md#xml-orchestration) is optional; do not run an active clinical configuration as a smoke test.
+
+## What is implemented
+
+| Area | Supported behaviour |
+|---|---|
+| Preprocessing | Explicit INI mappings; timed/untimed observations; multiple-operation views; deterministic BMI/duration derivations; missingness, availability and patient dashboards |
+| Outcomes | External AKI labels or configurable creatinine-only derivation; independently recorded renal, mortality and favourable bits; explicit unknowns and evidence provenance |
+| Baselines | Course Rosenblatt, hard multiclass multi-output perceptron, multinomial logistic regression and configurable MLP |
+| Execution | Standalone CLI stages; optional sequential XML; real local Ray training for the three non-Rosenblatt classifiers; artifact-only inference without Ray |
+
+## Know the limits before interpreting results
+
+- **Outcome definitions matter.** Provisional binary creatinine labels can use incomplete observation; strict negative/stage-zero assessment needs additional evidence. Only serum-creatinine criteria are automated. [Read the exact contract](docs/inputs-and-outcomes.md#provisional-versus-strict-assessment).
+- **Mortality has no default horizon.** `D_i` needs reviewed vital evidence and an explicit window. A source field named `adm_deceased` is not automatically postoperative 30-day mortality. The cited NIDDK report does not validate the project's optional 72-hour renal window.
+- **Prediction time is a study decision.** Postoperative/outcome-name guards are name-based, not proof against leakage. Custom aliases and delayed laboratory results require review; operation duration is unavailable before operation end.
+- **Evaluation is not validation of clinical use.** Patient splitting precedes fitted transforms. A held-out split does not establish calibration, external validity or clinical utility. Perceptron scores are uncalibrated; softmax probabilities are not calibrated clinical risks.
+- **Outputs remain sensitive.** Reports contain exact counts, including small cells. CSVs, dashboards, split IDs, console captures and Ray scratch data require approved handling. Aggregation is not de-identification.
+
+## Project and release notes
+
+v0.9.2 consolidates the documentation and adds explanatory visuals; it does not change runtime algorithms or outcome definitions. Earlier releases changed filename parsing and disclosure/label behaviour: consult the [changelog](CHANGELOG.md) before reusing old outputs.
+
+[Changelog](CHANGELOG.md) · [Release process](docs/maintenance.md#versioning-and-releases) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

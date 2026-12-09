@@ -1,68 +1,93 @@
-# Rosenblatt course baseline
+# 4 · Rosenblatt course baseline
 
-## Exact reference algorithm
+[Overview](../README.md) → [Modeling](modeling.md) → **Understand the baseline** → [Maintenance](maintenance.md)
 
-The numerical core follows `A1assignment/perceptron_rosenblatt.py` in [b64Lorenzo/nnci-course-python](https://github.com/b64Lorenzo/nnci-course-python/blob/be038b430b599df713ee9de01ef54290306d1671/A1assignment/perceptron_rosenblatt.py), pinned commit **`be038b430b599df713ee9de01ef54290306d1671`**. Patient splitting, transforms, artifacts and reports are NeoPRISM adapters, not reference-course behaviour. Attribution is retained in [third-party notices](../THIRD_PARTY_NOTICES.md).
+The numerical core mirrors `A1assignment/perceptron_rosenblatt.py` in the [pinned NNCI course commit](https://github.com/b64Lorenzo/nnci-course-python/blob/be038b430b599df713ee9de01ef54290306d1671/A1assignment/perceptron_rosenblatt.py). The NeoPRISM adapter adds patient splitting, transforms, persistence and reports; those are not course-reference behaviour.
 
-For encoded `x` with `N` coordinates, signed `y ∈ {-1,+1}`:
+## Exact update rule
+
+For transformed vector $x\in\mathbb{R}^{N}$ and label $y\in\{-1,+1\}$, initialize $w=0$. In **fixed sample order**, compute signed margin $m=y(w\cdot x)$ and update only when $m\le\theta$:
+
+$$w \leftarrow w + \frac{y}{N}x$$
+
+Convergence is checked at epoch end: **every signed margin must be strictly positive**, regardless of threshold.
 
 ```mermaid
 flowchart TD
-  Z[Zero weights / fixed supplied example order] --> V[Signed potential: y times dot product]
-  V --> Q{Potential at or below threshold?}
-  Q -->|yes| U[Add y*x/N / increment pattern strength and updates]
-  Q -->|no| E[Next example]
-  U --> E
-  E --> F{Complete epoch?}
-  F -->|no| V
-  F -->|yes| S{Every signed margin strictly positive?}
-  S -->|yes| C[Converged]
-  S -->|no / budget remains| V
-  S -->|no / budget exhausted| X[Not converged]
+  INIT["Zero weights; fixed example order"] --> M["Compute signed margin"]
+  M --> TEST{"margin ≤ threshold?"}
+  TEST -->|yes| UPDATE["Add y x / effective dimension"]
+  TEST -->|no| NEXT["Next example"]
+  UPDATE --> NEXT
+  NEXT --> EPOCH{"Epoch complete?"}
+  EPOCH -->|no| M
+  EPOCH -->|yes| C{"All margins > 0?"}
+  C -->|yes| DONE["Converged"]
+  C -->|no; budget remains| M
+  C -->|budget exhausted| STOP["Not converged; separability unknown"]
 ```
 
-- Default **homogeneous**, no extra bias/intercept. `clamped=True` appends constant `+1`, uses **N+1 coordinates and denominator N+1**, including bias. Caller inputs stay unchanged; patient artifact stores final coordinate separately as `bias`.
-- N counts transformed coordinates, including one-hot/missingness terms, not raw columns. Strengths count **pattern updates**, not feature importance.
-- Any finite threshold, including negative, is accepted for parity. Update violations and strict-positive stopping are independent: convergence can coexist with positive-threshold violations; negative thresholds may prevent all initial updates.
-- Prediction uses `+1` at score `>=0`, otherwise `-1`; a zero margin still fails convergence. Budget exhaustion does not prove nonseparability.
+| Detail | Why it matters |
+|---|---|
+| Homogeneous by default | No bias input |
+| `clamped=True` / `--clamped` | Append constant `+1`; effective dimension and denominator become `N+1`; artifact separates the last coordinate as bias |
+| Effective dimension | Includes one-hot and missingness coordinates, not just raw fields |
+| No custom learning rate | Fixed `1/N` or `1/(N+1)` |
+| Prediction tie | Score `≥0` gives `+1`, although zero training margin fails convergence |
+| Negative thresholds allowed | Update violations and convergence violations can differ |
+| Strengths | Per-training-pattern update counts, **not feature importance** |
+| Epoch budget exhausted | Does not prove nonseparability |
 
-### Python API
+## A graph from the real kernel
+
+![Synthetic Rosenblatt example with the learned decision boundary and the kernel's epoch diagnostics](figures/rosenblatt-synthetic.svg)
+
+The figure is generated from explicitly synthetic two-dimensional points using [`core.train`](../src/models/rosenblatt_perceptron/core.py). It shows training geometry and in-sample diagnostics only — **not patient data, held-out performance or clinical accuracy**. Reproduce it from the checkout:
+
+```bash
+uv run python docs/figures/generate_rosenblatt.py
+```
+
+The generator contains the points and settings, asserts positive training margins, and writes the SVG. It uses no random cohort or external data.
+
+## Direct kernel
 
 ```python
 from src.models.rosenblatt_perceptron.core import train_rosenblatt
 
-result = train_rosenblatt(
+weights, epochs, updates, converged, strengths = train_rosenblatt(
     [([1.0, 0.0], 1), ([0.0, 1.0], -1)],
     max_epochs=100, threshold=0.0, clamped=False,
 )
-assert result == ([0.5, -0.5], 1, 2, True, [1, 1])
 ```
 
-Returns `(weights, epochs, updates, converged, strengths)`. `train(X,y,*,epochs=100,threshold=0.0,clamped=False)` wraps the same loop and returns `(Perceptron, stats)` with history. Neither kernel splits, preprocesses or shuffles data.
+`train_rosenblatt` returns those five values. `train(X, y, *, epochs, threshold, clamped)` returns a model and statistics/history. Neither numerical API splits, preprocesses or shuffles data.
 
-## Patient workflow
+## Patient workflow and stage extension
 
 ```bash
 uv run python -m src.cli rosenblatt-train --input path/to/patients_labeled.csv --output path/to/rosenblatt --train-fraction 0.8 --seed 2026 --max-epochs 100
 uv run python -m src.cli rosenblatt-predict --model path/to/rosenblatt/model.json --input path/to/patients_unlabeled.csv --output path/to/predictions.csv
 ```
 
-`--help` owns the option reference. `--seed` controls the patient split/resulting order, **never epoch reshuffling**. Budget 100 follows the low-level reference; the course study CLI's `N*nD` independent-trial default is not a patient-count rule. `--threshold` controls updates, not stopping; `--clamped` explicitly enables affine mode.
+Seed controls patient split/resulting order, **not epoch shuffling**. New training is homogeneous by default. Existing schema-version-1 weights/bias remain inferable; targetless legacy binary artifacts mean AKI.
 
-| Target | Adapter / interpretation |
+**Migration:** the direct `train()` API no longer accepts `learning_rate`, `shuffle` or `seed`; use its course-constrained signature above and keep the split seed in the patient workflow. Loading old weights does not turn earlier training runs or metrics into course-parity evidence.
+
+All three signed binary targets are supported. For `aki_stage`, four one-vs-rest fits use class order `[0,1,2,3]`; largest raw score wins, ties prefer the earlier class. These scores are not mutually calibrated probabilities. Frozen artifact inference does not refit or use Ray. See [shared split/transform safeguards](modeling.md#split-and-transformation-contract).
+
+## Training diagnostics
+
+Binary training writes `plots/convergence/epoch_history.csv`; stage fitting writes a directory per one-vs-rest stage. Matplotlib plots include updates, threshold violations, accuracy, loss and margin.
+
+| Field | Definition |
 |---|---|
-| `aki_label` (default) | Binary course learner; `-1` No AKI, `+1` AKI |
-| `mortality_label` | Binary course learner; `-1` No mortality, `+1` Mortality |
-| `favourable_label` | Binary course learner; `-1` Unfavourable, `+1` Favourable |
-| `aki_stage` | Four independent one-vs-rest fits; largest raw score wins, ties `[0,1,2,3]` |
+| `violations` | Signed margin ≤ configured update threshold |
+| `nonpositive_margins` | Signed margin ≤ 0; convergence requires zero |
+| `training_accuracy` | Strict positive-margin fraction; zero ties do not count |
+| `perceptron_loss` | Mean `max(0, -y·score)` on training rows |
+| `strengths` | Per-pattern update counts |
 
-All four model targets are implemented; recorded `B_i`/`D_i`/`G_i` bits and outcome metadata are not predictors or targets. Unknown eligibility is target-specific. Stage scores are not mutually calibrated probabilities; one-vs-rest is a modelling assumption, not clinical validation. Shared [split/transforms, outputs and exact aggregate metrics](classification-models.md) apply. Binary inference exports a target-aware `decision_score`; stage inference exports `decision_score_<stage>`. Frozen inference never refits, needs no clinical truth and does not start/import Ray.
+A positive threshold can leave threshold violations after convergence. Training history is in-sample, not generalization evidence; held-out prediction uses score zero → `+1`. [Held-out reports and ROC interpretation](modeling.md#artifacts-and-evaluation) are shared with the other baselines.
 
-## Migration from the earlier adaptation
-
-- New training is homogeneous; request `--clamped`, `clamped=True` or XML `clamped=true` for a bias. This is course N+1 normalization, not the earlier separate-bias/N update.
-- Remove Rosenblatt `--learning-rate` / XML `learning_rate`; custom rates are rejected. Direct `train()` no longer accepts `learning_rate`, `shuffle`, `seed`. Patient `fit()` retains its **split** seed. Other learners' rate options are unchanged.
-- Existing schema-version-1 JSON weights/bias remain usable for inference; targetless legacy binary artifacts mean AKI. Loading does not retrain/relabel old models or turn old metrics into course-parity evidence.
-- Training metadata records `clamped`, effective dimensions, fixed order, derived learning rate and strengths aligned to `split.json`. [Epoch plots](model-plots.md) distinguish threshold violations from nonpositive margins.
-
-`tests/fixtures/nnci_rosenblatt_reference.py` is the unchanged test-only oracle. Parity tests compare exact, not rounded results across dimensions, budgets, thresholds and clamped/homogeneous modes. No runtime dependency on the course repository. Synthetic parity is not clinical validation; calibration, dynamic prediction and pooled repeated-episode splitting need separate study design.
+**Next:** [automate, extend and release →](maintenance.md)

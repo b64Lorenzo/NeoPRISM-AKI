@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="title desc">
+  <title id="title">NeoPRISM-AKI: a research workflow</title>
+  <desc id="desc">Approved source exports pass through inspection, phase-aware extraction and review, a feature matrix with separately supplied outcome evidence, and patient-disjoint training and evaluation. Frozen artifacts support later inference without Ray. This is a research-only workflow, not clinical decision support.</desc>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#17313f" stroke-width="0.6"/></pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#91aab4"/></marker>
+    <marker id="teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#63d8d2"/></marker>
+  </defs>
+  <rect width="1200" height="380" rx="18" fill="#091721"/>
+  <rect width="1200" height="380" rx="18" fill="url(#grid)"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+    <text x="36" y="46" fill="#63d8d2" font-size="13" font-weight="700" letter-spacing="2">NEOPRISM-AKI / RESEARCH WORKFLOW</text>
+    <text x="36" y="82" fill="#f0f6f5" font-size="27" font-weight="650">Explicit data. Explicit evidence. Reproducible baselines.</text>
+    <g fill="none" stroke="#91aab4" stroke-width="2" marker-end="url(#arrow)">
+      <path d="M242 186H272"/>
+      <path d="M476 186H506"/>
+      <path d="M710 186H740"/>
+      <path d="M944 186H974"/>
+    </g>
+    <g fill="#102531" stroke="#2c4857" stroke-width="1.5">
+      <rect x="36" y="123" width="206" height="125" rx="12"/>
+      <rect x="272" y="123" width="204" height="125" rx="12"/>
+      <rect x="506" y="123" width="204" height="125" rx="12" stroke="#63d8d2"/>
+      <rect x="740" y="123" width="204" height="125" rx="12"/>
+      <rect x="974" y="123" width="190" height="125" rx="12"/>
+    </g>
+    <g fill="#63d8d2" font-size="12" font-weight="700" letter-spacing="1.4">
+      <text x="54" y="149">01 / INSPECT</text><text x="290" y="149">02 / EXTRACT</text><text x="524" y="149">03 / DEFINE</text><text x="758" y="149">04 / EVALUATE</text><text x="992" y="149">05 / REUSE</text>
+    </g>
+    <g fill="#f0f6f5" font-size="19" font-weight="650">
+      <text x="54" y="181">Approved exports</text><text x="290" y="181">Phases &amp; views</text><text x="524" y="181">Matrix &amp; targets</text><text x="758" y="181">Patient split</text><text x="992" y="181">Frozen artifact</text>
+    </g>
+    <g fill="#a9bfc8" font-size="14">
+      <text x="54" y="209">Identity + schema</text><text x="54" y="230">Private inventories</text>
+      <text x="290" y="209">Explicit INI mappings</text><text x="290" y="230">Missingness review</text>
+      <text x="524" y="209">Prediction-time features</text><text x="524" y="230">Unknown stays unknown</text>
+      <text x="758" y="209">Train-only transforms</text><text x="758" y="230">Held-out reports</text>
+      <text x="992" y="209">New unlabeled matrix</text><text x="992" y="230">Inference: no Ray</text>
+    </g>
+    <path d="M608 288V256" fill="none" stroke="#63d8d2" stroke-width="2" marker-end="url(#teal)"/>
+    <rect x="440" y="288" width="336" height="34" rx="8" fill="#12342f" stroke="#3b8177"/>
+    <text x="608" y="310" fill="#b9eee6" font-size="14" text-anchor="middle">Separate outcome labels + reviewed evidence</text>
+    <path d="M36 341H1164" stroke="#243d4b"/>
+    <text x="36" y="363" fill="#91aab4" font-size="12">RESEARCH ONLY · No patient data in this illustration · Software verification is not clinical validation</text>
+  </g>
+</svg>
