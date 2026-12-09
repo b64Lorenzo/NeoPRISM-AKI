@@ -73,6 +73,6 @@ First mode aligns predictors, outcomes and optional paired-creatinine eligibilit
 
 v0.9.3 adds an opt-in [paired-creatinine cohort requirement](docs/inputs-and-outcomes.md#optional-paired-creatinine-training-cohort) for labeled training matrices; existing defaults and outcome definitions are unchanged. v0.9.2 consolidated the documentation and added explanatory visuals. Consult the [changelog](CHANGELOG.md) before reusing old outputs.
 
-The v0.10.0 release adds first-operation selection, explicit reference lookback and independent provisional/strict assessment. [Regenerate earlier experimental matrices/artifacts](docs/inputs-and-outcomes.md#migrating-earlier-experiments) that stored provisional stages as `aki_stage`; they are not clinical maximum-stage datasets.
+v0.11.0 adds configurable extraction of a source-recorded deceased flag; it is not a clinical mortality target or evidence of survival when missing. The v0.10.0 release added first-operation selection, explicit reference lookback and independent provisional/strict assessment. [Regenerate earlier experimental matrices/artifacts](docs/inputs-and-outcomes.md#migrating-earlier-experiments) that stored provisional stages as `aki_stage`; they are not clinical maximum-stage datasets.
 
 [Changelog](CHANGELOG.md) · [Release process](docs/maintenance.md#versioning-and-releases) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

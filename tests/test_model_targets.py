@@ -21,7 +21,7 @@ OUTCOME_METADATA = (
     "aki_label_reason", "aki_stage_status", "aki_stage_reason", "mortality_status",
     "mortality_reason", "favourable_status", "favourable_reason",
     "mortality_label_status", "mortality_label_reason", "favourable_label_status",
-    "favourable_label_reason", "aki_evidence", "mortality_evidence", "favourable_evidence",
+    "favourable_label_reason", "recorded_deceased", "aki_evidence", "mortality_evidence", "favourable_evidence",
     "operation_id", "highest_observed_stage", "operation_count", "assessed_operations",
     "postoperative_mode", "death_time_minutes", "verified_death_minutes",
     "outcome_evidence_provenance", "mortality_window_hours", "label_source",
@@ -182,13 +182,21 @@ def test_explicit_feature_selection_rejects_all_outcome_metadata(tmp_path, colum
 
 
 @pytest.mark.parametrize("explicit", [False, True])
-def test_postoperative_columns_are_rejected_not_silently_admitted(tmp_path, explicit):
+@pytest.mark.parametrize(
+    "column", ["postoperative/x", "postoperative/recorded_deceased"]
+)
+def test_postoperative_columns_are_rejected_not_silently_admitted(
+    tmp_path, explicit, column
+):
     from src.models.data import read_matrix
 
     path = tmp_path / "matrix.csv"
-    path.write_text("patient_id,preoperative/x,postoperative/x,aki_label\na,1,2,-1\n", encoding="utf8")
+    path.write_text(
+        f"patient_id,preoperative/x,{column},aki_label\na,1,2,-1\n",
+        encoding="utf8",
+    )
     with pytest.raises(ValueError, match="predictor"):
-        read_matrix(path, features=["postoperative/x"] if explicit else None)
+        read_matrix(path, features=[column] if explicit else None)
 
 
 @pytest.mark.parametrize("model_type", [

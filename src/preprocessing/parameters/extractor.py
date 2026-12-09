@@ -45,8 +45,8 @@ OUTPUT_FIELDS = [
     "operation_id",
 ]
 
-TRUE_VALUES = {"true", "yes", "1", "y"}
-FALSE_VALUES = {"false", "no", "0", "n"}
+TRUE_VALUES = {"true", "yes", "1", "1.0", "y", "dead", "deceased", "died"}
+FALSE_VALUES = {"false", "no", "0", "0.0", "n", "alive"}
 
 OPERATION_METADATA_FIELDS = [
     "operation_start_minutes", "operation_end_minutes", "postoperative_end_minutes",

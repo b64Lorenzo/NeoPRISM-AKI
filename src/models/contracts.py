@@ -48,7 +48,7 @@ METADATA_COLUMNS = frozenset(
     {
         "label_status", "label_reason", "aki_status", "aki_reason",
         "mortality_status", "mortality_reason", "favourable_status", "favourable_reason",
-        "aki_evidence", "mortality_evidence", "favourable_evidence",
+        "recorded_deceased", "aki_evidence", "mortality_evidence", "favourable_evidence",
         "operation_id", "highest_observed_stage", "operation_count", "assessed_operations",
         "postoperative_mode", "death_time_minutes", "verified_death_minutes",
         "renal_followup_end_minutes", "survival_verified_through_minutes", "termination",
@@ -74,6 +74,7 @@ METADATA_COLUMNS = frozenset(
         *(f"{target}_{suffix}" for target in ("B_i", "D_i", "G_i") for suffix in ("status", "reason")),
     }
 ) | frozenset(RESEARCH_AUDIT_COLUMNS)
+_OUTCOME_METADATA_COLUMNS = OUTCOME_COLUMNS | METADATA_COLUMNS
 HIDDEN_ACTIVATIONS = ("relu", "leaky_relu", "sigmoid", "tanh", "linear")
 
 
@@ -118,10 +119,19 @@ def artifact_target(payload, *, legacy_binary=False):
     return target
 
 
+def is_outcome_metadata_column(column):
+    """Identify outcome and assessment metadata, with or without a phase prefix."""
+    if not isinstance(column, str):
+        return False
+    name = column.rsplit("/", 1)[-1]
+    return column in _OUTCOME_METADATA_COLUMNS or name in _OUTCOME_METADATA_COLUMNS
+
+
 def is_forbidden_predictor(column):
     """Identify exported outcomes, assessment metadata and postoperative predictors."""
-    return (
-        column in OUTCOME_COLUMNS
-        or column in METADATA_COLUMNS
-        or column.startswith("postoperative/")
-    )
+    return is_outcome_metadata_column(column) or is_postoperative_predictor(column)
+
+
+def is_postoperative_predictor(column):
+    """Identify phase-qualified postoperative columns, which must be rejected."""
+    return isinstance(column, str) and column.startswith("postoperative/")

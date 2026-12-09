@@ -45,7 +45,7 @@ def write_portable_artifact(path, kind, target="aki_label", feature="preoperativ
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("column", OUTCOME_METADATA)
+@pytest.mark.parametrize("column", (*OUTCOME_METADATA, "unphased/recorded_deceased"))
 def test_all_artifact_loaders_reject_outcome_metadata(tmp_path, kind, column):
     from src.models.classification import load_artifact
     from src.models.rosenblatt_perceptron.execution.predict import (

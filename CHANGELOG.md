@@ -2,6 +2,21 @@
 
 Project releases use `vX.Y.Z` tags. See [the release process](docs/maintenance.md#versioning-and-releases).
 
+## [0.11.0] — 2026-12-09
+
+### Added
+
+- Add a minimal, editable `parameters.mortality.example.ini` for extracting a source-recorded deceased flag as an unphased Boolean observation. Missing or unrecognized values remain absent; the mapping does not infer a death date, follow-up horizon, or mortality target.
+- Normalize common Boolean mortality encodings (`0.0`/`1.0`, `alive`, `dead`, `deceased`, `died`) during extraction.
+
+### Changed
+
+- Reserve `recorded_deceased` from model predictors to prevent outcome leakage.
+
+### Scope
+
+- The example's `q_umcg_aki_marco.adm_deceased` header remains a candidate mapping whose semantics and horizon require source-owner review. Verification uses synthetic fixtures only; no patient records or active local mappings are included.
+
 ## [0.10.0] — 2026-12-09
 
 ### Added

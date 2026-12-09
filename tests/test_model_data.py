@@ -77,6 +77,35 @@ def test_feature_selection_rejects_leakage_or_unknown_columns(tmp_path, features
         read_matrix(path, features=features)
 
 
+def test_automatic_feature_selection_omits_phase_qualified_death_metadata(tmp_path):
+    from src.models.data import read_matrix
+
+    path = tmp_path / "matrix.csv"
+    path.write_text(
+        "patient_id,preoperative/age,unphased/recorded_deceased,aki_label\n"
+        "synthetic_1,42,1,-1\n",
+        encoding="utf8",
+    )
+
+    rows, features = read_matrix(path)
+
+    assert features == ["preoperative/age"]
+    assert rows[0]["unphased/recorded_deceased"] == "1"
+
+
+def test_explicit_feature_selection_rejects_phase_qualified_death_metadata(tmp_path):
+    from src.models.data import read_matrix
+
+    path = tmp_path / "matrix.csv"
+    path.write_text(
+        "patient_id,unphased/recorded_deceased,aki_label\nsynthetic_1,1,-1\n",
+        encoding="utf8",
+    )
+
+    with pytest.raises(ValueError, match="predictor"):
+        read_matrix(path, features=["unphased/recorded_deceased"])
+
+
 def test_missing_feature_error_names_the_unavailable_columns(tmp_path):
     from src.models.data import read_matrix
 

@@ -269,6 +269,8 @@ mortality_window_hours = 24
 evidence_csv = examples/aki-labels/reviewed-outcome-evidence.csv
 ```
 
+The optional [`parameters.mortality.example.ini`](../config/parameters.mortality.example.ini) extracts that kind of source-recorded flag as unphased `recorded_deceased` evidence. It does not derive `D_i` or establish survival from a missing flag; use reviewed evidence and an explicit horizon for `mortality_label`.
+
 `mortality_window_hours` is positive/finite, independent of renal `window_hours`, and has **no default**. Without it, `D_i` stays unknown even if death/survival evidence is present. The source field `q_umcg_aki_marco.adm_deceased` is a candidate mapping, not a verified postoperative 30-day endpoint; extraction support does not establish that meaning. With an explicit horizon:
 
 - `D_i=1` for verified death in inclusive `[operation_start, operation_end + mortality_window]`; explicitly reviewed intraoperative death also gives 1.

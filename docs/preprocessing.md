@@ -74,6 +74,16 @@ uv run python -m src.cli parameters-extraction --input path/to/ref_exports --con
 
 Names do not establish clinical meaning. An anesthesia/OR marker is not automatically incision/closure; a status field is not a timestamped event. Parameter aliases are normalized for case/whitespace, not vendor semantics. Merely changing an age label from months to years does not convert values.
 
+### Source-recorded mortality flag
+
+To extract a patient-level source flag without inferring an outcome window, use [`parameters.mortality.example.ini`](../config/parameters.mortality.example.ini):
+
+```bash
+uv run python -m src.cli parameters-extraction --input path/to/ref_exports --config config/parameters.mortality.example.ini --output-dir path/to/new_mortality_extract
+```
+
+The example maps the candidate header `q_umcg_aki_marco.adm_deceased` to unphased Boolean parameter `recorded_deceased`. Confirm the exact header and value encoding with the approved source data dictionary; edit `source_fields` for a different Boolean field. The `bool` parser recognizes `1`/`1.0`, `true`, `yes`, `y`, `dead`, `deceased`, `died` as true and `0`/`0.0`, `false`, `no`, `n`, `alive` as false. Empty or unrecognized values are omitted, not treated as survival. Repeated source observations remain separate rows in `unphased/`; they are not aggregated. This flag is recorded evidence only: it supplies no death time or follow-up horizon and does not create `mortality_label`. Keep it out of predictors; `recorded_deceased` is reserved as outcome metadata.
+
 ### Clock and operation phases
 
 For source timestamp `t`, `time_minutes = (t − origin) / 60`. The origin is the first operation start, or the first observation when no operation exists. The latter is not a verified surgery origin. All operation/evidence minutes share this clock.

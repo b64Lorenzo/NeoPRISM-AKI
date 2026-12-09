@@ -51,7 +51,7 @@ sequenceDiagram
 - A present class with only one patient is an error, not permission to drop/merge it or use an unstratified split; the diagnostic includes actual `class_counts`. An absent ordinal class can leave partial target coverage when the remaining observed classes satisfy the guard. This is **not complete four-class evaluation**.
 - Numeric training values determine median imputation, mean and population standard deviation (`scale=1` if zero). A missing indicator is appended.
 - Categorical features use sorted training vocabularies and a missing indicator. Unseen categories activate no known category. A fully missing training feature fails.
-- Transforms are frozen in the artifact; inference does not refit them. Leakage guards are name-based; custom aliases and result-time availability still need human review.
+- Transforms are frozen in the artifact; inference does not refit them. Leakage guards block reserved outcome/audit names by exact name or final path component (for example, `unphased/recorded_deceased`) and reject `postoperative/` predictors. Arbitrary aliases and result-time availability still need human review.
 
 ## Configuration ownership and precedence
 

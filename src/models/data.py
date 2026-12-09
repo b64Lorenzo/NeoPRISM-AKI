@@ -8,11 +8,11 @@ from pathlib import Path
 from statistics import mean, median, pstdev
 
 from src.models.contracts import (
-    METADATA_COLUMNS,
-    OUTCOME_COLUMNS,
     TARGETS,
     is_binary_target,
     is_forbidden_predictor,
+    is_outcome_metadata_column,
+    is_postoperative_predictor,
 )
 
 UNKNOWN = {"", "unknown", "undetermined", "na", "n/a", "none", "null", "?", "nan"}
@@ -68,7 +68,7 @@ def read_matrix(path, *, target_column="aki_label", features=None, require_targe
             else [
                 key
                 for key in fields
-                if key not in OUTCOME_COLUMNS | METADATA_COLUMNS
+                if not is_outcome_metadata_column(key) or is_postoperative_predictor(key)
             ]
         )
         if not selected or len(set(selected)) != len(selected):
