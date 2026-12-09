@@ -45,6 +45,29 @@ These are **alternative builds**, not commands to run consecutively into the sam
 
 Input-builder path values resolve from the INI's **parent's parent** (repository root for `config/inputsModel.ini`), not necessarily the working directory. XML does not change that rule. The parameter INI defines which selected IDs exist.
 
+## Optional paired-creatinine training cohort
+
+To require both preoperative and postoperative creatinine for labeled training data, merge this setting into the **input-builder INI referenced by your CLI/XML**, not the model INI:
+
+```ini
+[clinical_aki]
+require_pre_post_creatinine = true
+```
+
+The default is `false`, preserving existing cohorts. It applies to `labels.source = creatinine`, `external_override` or `consensus`; external-only labeling rejects this option. Keep the existing explicit parameter ID, units, baseline strategy and threshold settings. If XML points to `inputsModel.example.ini`, that is the file to configure; changing a different local INI has no effect.
+
+A row qualifies only with **at least one finite, positive, correctly unit-matched and timed observation in each required phase of the selected operation**:
+
+- Preoperative: the indexed operation's eligible local preoperative reference scope. Intraoperative reference inclusion cannot substitute for a genuinely preoperative measurement.
+- Postoperative: the same existing renal observation window used by the assessor, including its horizon/follow-up endpoints and exclusive transition/cap/death limits. A measurement elsewhere in the patient's course is insufficient.
+- `last`: require the final indexed operation's pair, never fall back earlier. `each`: filter each operation table independently. `combined`: every indexed operation must qualify; episodes are not silently removed from the combined endpoint.
+
+This controls **labeled matrix rows**, before any classifier splits or fits transforms. It therefore restricts both training and validation population. It does not change outcome labels/thresholds, require every predictor to be complete, or add postoperative values/eligibility metadata as predictors. Targets can still be unknown when strict evidence is insufficient. `--unlabeled` deliberately skips the requirement, so inference never needs future measurements.
+
+Rebuild into a reviewed fresh destination before training; existing matrices do not acquire the requirement automatically. All model families then consume that filtered matrix unchanged. `summary.json` adds `cohort_filter` with `rule = pre_post_creatinine`, `input_rows`, `included_rows` and `excluded_rows`. In `each`, the same counts appear per operation and the top-level totals count episodes, not unique people. Empty eligible cohorts produce header-only matrices and zero included counts; training still requires its usual class/sample minimums. Episode sidecars retain all original scoped outcomes, including excluded rows, for audit.
+
+**Study limitation:** requiring postoperative measurements conditions inclusion on observed follow-up and can introduce selection/survivorship bias. Availability is not adequate negative follow-up, clinical adjudication or proof of generalization to patients without those measurements. Counts and sidecars remain sensitive.
+
 ## Prediction time and feature availability
 
 `[features] parameter_ids` is comma-separated exact `phase/parameter_id` names. Numeric aggregations: `patient_mean`, `patient_median`, `patient_min`, `patient_max`, `patient_first`, `patient_last`. Categorical values use first nonempty, or last nonempty for `patient_last`; missing cells stay empty until training-only transforms.

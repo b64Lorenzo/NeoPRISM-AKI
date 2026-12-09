@@ -2,7 +2,7 @@
 
 [Overview](../README.md) → [Inputs & outcomes](inputs-and-outcomes.md) → **Fit & evaluate** → [Rosenblatt](rosenblatt-perceptron.md) / [Maintenance](maintenance.md)
 
-Start with a reviewed matrix, explicit target and prediction-time feature list. These baselines provide software experiments, not validated clinical risk estimates.
+Start with a reviewed matrix, explicit target and prediction-time feature list. For a creatinine-based study requiring both phases, enable the [paired-creatinine cohort requirement](inputs-and-outcomes.md#optional-paired-creatinine-training-cohort) in the input builder and rebuild before training. The filter applies before splitting; it is not a classifier flag. These baselines provide software experiments, not validated clinical risk estimates.
 
 ## Choose a learner and target
 

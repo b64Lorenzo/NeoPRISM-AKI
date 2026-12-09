@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from src.preprocessing.operation_metadata import OperationWindow, load_operation_windows
 from src.preprocessing.plotting.data import load_observations
@@ -25,6 +25,7 @@ class ClinicalLabelConfig:
     include_intraoperative_baseline: bool = False
     require_baseline: bool = True
     postoperative_mode: str = 'last'
+    require_pre_post_creatinine: bool = False
 
     def validate(self, *, require_window: bool = True) -> None:
         """Require explicit mappings, and a window when the selected target needs one."""
@@ -254,9 +255,18 @@ def derive_labels(extracted_dir, patient_ids: list[str], options: ClinicalLabelC
     for patient in patient_ids:
         operations = {}
         for window in windows[patient]:
-            operations[window.operation_id] = _assess_operation(
-                window, grouped.get(patient, {}), options,
-                evidence.get((patient, window.operation_id), EpisodeEvidence()),
-                simple_binary=simple_binary)
+            phases = grouped.get(patient, defaultdict(list))
+            episode_evidence = evidence.get((patient, window.operation_id), EpisodeEvidence())
+            outcome = _assess_operation(
+                window, phases, options, episode_evidence, simple_binary=simple_binary)
+            if options.require_pre_post_creatinine:
+                # Presence is not strict ascertainment or intraoperative substitution.
+                available = outcome if simple_binary and not options.include_intraoperative_baseline else (
+                    _assess_operation(window, phases, replace(options, include_intraoperative_baseline=False),
+                                      episode_evidence, simple_binary=True))
+                outcome['creatinine_pre_post_eligible'] = (
+                    window.start is not None and available.get('baseline_mg_dl') is not None
+                    and available['postoperative_samples'] > 0)
+            operations[window.operation_id] = outcome
         results[patient] = select_operation_results(operations, options.postoperative_mode)
     return results

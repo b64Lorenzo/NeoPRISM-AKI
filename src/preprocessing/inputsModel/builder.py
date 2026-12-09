@@ -168,6 +168,13 @@ def _build_each_operation(config, catalog, *, require_labels):
     all_patients_seen = set()
 
     for operation_id, view, observations, patients, operation_starts in operation_views:
+        if require_labels:
+            operation_label_rows.extend(
+                _sidecar_row(patient, operation_id, labels.get(patient, {}).get('operations', {}).get(operation_id, {}),
+                             labels.get(patient, {}), config.label_settings.source)
+                for patient in patients)
+        patients, cohort_filter = (_cohort_patients(patients, labels, config, operation_id)
+                                   if require_labels else (patients, None))
         grouped = defaultdict(list)
         for row in observations:
             if config.cutoff_minutes is not None and row.phase == 'intraoperative':
@@ -206,9 +213,7 @@ def _build_each_operation(config, catalog, *, require_labels):
                 else:
                     counts[binary] += 1
                     labeled_count[binary] += 1
-                operation_label_rows.append(_sidecar_row(
-                    patient, operation_id, outcome, result,
-                    config.label_settings.source if config.label_settings else ''))
+
             rows_written.append(row)
             all_patients_seen.add(patient)
 
@@ -226,6 +231,9 @@ def _build_each_operation(config, catalog, *, require_labels):
             'labeled_aki': labeled_count[1] if require_labels else None,
             'unlabeled_patients': len(patients) - sum(labeled_count.values()) if require_labels else None,
         }
+
+        if cohort_filter is not None:
+            report_tables[str(operation_id)]['cohort_filter'] = cohort_filter
 
     episode_count = sum(table['patients'] for table in report_tables.values())
 
@@ -260,8 +268,33 @@ def _build_each_operation(config, catalog, *, require_labels):
         'postoperative_mode': 'each',
         'operation_tables': report_tables,
     }
+    filters = [table['cohort_filter'] for table in report_tables.values() if 'cohort_filter' in table]
+    if filters:
+        report['cohort_filter'] = {'rule': 'pre_post_creatinine', **{
+            key: sum(row[key] for row in filters)
+            for key in ('input_rows', 'included_rows', 'excluded_rows')}}
     (config.output_dir / 'summary.json').write_text(json.dumps(report, indent=2), encoding='utf8')
     return report
+
+
+def _cohort_patients(patients, labels, config, operation_id=None):
+    """Select labeled rows by episode availability without changing outcomes."""
+    settings = config.label_settings
+    if settings is None or not settings.clinical.require_pre_post_creatinine:
+        return patients, None
+    included = []
+    for patient in patients:
+        operations = labels.get(patient, {}).get('operations', {})
+        if operation_id is not None:
+            selected = [operations.get(operation_id, {})]
+        elif settings.clinical.postoperative_mode == 'last':
+            selected = [operations[max(operations)]] if operations else []
+        else:
+            selected = list(operations.values())
+        if selected and all(row.get('creatinine_pre_post_eligible') is True for row in selected):
+            included.append(patient)
+    return included, {'rule': 'pre_post_creatinine', 'input_rows': len(patients),
+                      'included_rows': len(included), 'excluded_rows': len(patients) - len(included)}
 
 
 def build(config: InputConfig, *, require_labels: bool=True) -> dict:
@@ -296,6 +329,8 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
         )
         if require_labels else []
     )
+    patients, cohort_filter = (_cohort_patients(patients, labels, config)
+                               if require_labels else (patients, None))
     grouped=defaultdict(list)
     for row in observations:
         if (config.cutoff_minutes is not None and row.phase == 'intraoperative'
@@ -355,5 +390,7 @@ def build(config: InputConfig, *, require_labels: bool=True) -> dict:
             if require_labels and config.label_settings else None
         ),
     }
+    if cohort_filter is not None:
+        report['cohort_filter'] = cohort_filter
     (config.output_dir/'summary.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     return report

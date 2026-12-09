@@ -61,6 +61,6 @@ The guides contain stage-specific commands. The CLI's `--help` is the option ref
 
 ## Project and release notes
 
-v0.9.2 consolidates the documentation and adds explanatory visuals; it does not change runtime algorithms or outcome definitions. Earlier releases changed filename parsing and disclosure/label behaviour: consult the [changelog](CHANGELOG.md) before reusing old outputs.
+v0.9.3 adds an opt-in [paired-creatinine cohort requirement](docs/inputs-and-outcomes.md#optional-paired-creatinine-training-cohort) for labeled training matrices; existing defaults and outcome definitions are unchanged. v0.9.2 consolidated the documentation and added explanatory visuals. Consult the [changelog](CHANGELOG.md) before reusing old outputs.
 
 [Changelog](CHANGELOG.md) · [Release process](docs/maintenance.md#versioning-and-releases) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

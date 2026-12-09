@@ -90,7 +90,11 @@ def load_config(path: str | Path) -> InputConfig:
         include_intraoperative_baseline=parser.getboolean(
             'clinical_aki', 'include_intraoperative_baseline', fallback=False),
         postoperative_mode=mode,
+        require_pre_post_creatinine=parser.getboolean(
+            'clinical_aki', 'require_pre_post_creatinine', fallback=False),
     )
+    if source == 'external' and clinical.require_pre_post_creatinine:
+        raise ValueError('require_pre_post_creatinine needs a creatinine-derived label source')
     if source != 'external':
         clinical.validate(require_window=kind != 'binary')
     if clinical.creatinine_parameter_id and f'postoperative/{clinical.creatinine_parameter_id}' in features:

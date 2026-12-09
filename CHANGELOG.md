@@ -2,6 +2,20 @@
 
 Project releases use `vX.Y.Z` tags. See [the release process](docs/maintenance.md#versioning-and-releases).
 
+## [0.9.3] — 2026-12-09
+
+### Added
+
+- Optional input-builder `[clinical_aki] require_pre_post_creatinine = true`: require genuine local-preoperative and eligible postoperative creatinine for the selected operation before including a labeled matrix row. Applies to creatinine, external-override and consensus sources; external-only labels reject it.
+- Match eligibility to the declared endpoint: final operation for `last`, the indexed episode for `each`, every indexed episode for `combined`. Reuse existing timing, unit, positivity and observation-window checks without changing clinical thresholds or outcome labels.
+- Report aggregate input/included/excluded row counts in `summary.json`, including per-operation tables and empty cohorts; retain original episode outcomes for audit. Postoperative observations and the internal eligibility marker are never added as predictors.
+
+### Fixed and compatibility
+
+- Missing all creatinine observations now remains unknown/excluded instead of raising a missing-phase key error.
+- Default-off behavior and all classifier APIs remain compatible. Unlabeled inference builds do not require postoperative evidence. Rebuild labeled matrices after enabling the option; previously generated matrices are not retroactively filtered.
+- Verification uses fabricated patients only. Requiring measured follow-up changes the selected population and can introduce selection/survivorship bias; availability does not establish adequate follow-up or clinical validity.
+
 ## [0.9.2] — 2026-12-09
 
 ### Documentation

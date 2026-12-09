@@ -212,6 +212,8 @@ def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSett
     """
     if settings.source not in {'external', 'creatinine', 'external_override', 'consensus'}:
         raise ValueError('labels.source must be external, creatinine, external_override, or consensus')
+    if settings.source == 'external' and settings.clinical.require_pre_post_creatinine:
+        raise ValueError('require_pre_post_creatinine needs a creatinine-derived label source')
     external_patient, external_operations, operation_keyed, windows = {}, {}, False, {}
     if settings.source != 'creatinine':
         external_patient, external_operations, operation_keyed, windows = _read_external(
@@ -237,6 +239,9 @@ def resolve_labels(extracted_dir: Path, patients: list[str], settings: LabelSett
                 auto.get(operation_id, _unknown('no_clinical_label')), settings.source)
             operations[operation_id] = _record_operation(
                 window, renal, reviewed.get((patient, operation_id), EpisodeEvidence()), settings.outcomes)
+            if settings.clinical.require_pre_post_creatinine:
+                operations[operation_id]['creatinine_pre_post_eligible'] = auto.get(
+                    operation_id, {}).get('creatinine_pre_post_eligible', False)
         chosen = select_recorded_outcomes(operations, mode)
         if not operation_keyed and settings.source != 'creatinine':
             renal = _merge_renal(external_patient.get(patient, _unknown('no_external_label')),
